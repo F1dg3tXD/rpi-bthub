@@ -1,8 +1,15 @@
 --- a/web.py
 +++ b/web.py
-@@ -19,20 +19,15 @@
+@@ -18,21 +18,22 @@
+ 
  PI_USER = 'pi'
  
++class PiIdentityPolicy(SessionIdentityPolicy):
++    """Always act as the 'pi' user; the web interface is not locked."""
++
++    async def identify(self, request):
++        return PI_USER
++
  class PiAuthorizationPolicy(AbstractAuthorizationPolicy):
 +    # The pairing web interface is not locked: the open Wi-Fi network is
 +    # only on while no Bluetooth host is connected.
@@ -27,3 +34,12 @@
  
  class Web:
      def __init__(self, loop: asyncio.AbstractEventLoop, adapter, bluetooth_devices: BluetoothDeviceRegistry, hid_devices: HIDDeviceRegistry):
+@@ -64,7 +65,7 @@
+         self.app.router.add_routes([web.get('/ws', self.websocket_handler)])
+         self.app.router.add_static('/',"web/")# add_routes([web.get('/', self.hello)])
+ 
+-        policy = SessionIdentityPolicy()
++        policy = PiIdentityPolicy()
+         setup_security(self.app, policy, PiAuthorizationPolicy())
+ 
+         self.runner = None

@@ -9,9 +9,9 @@ Upstream documentation, screenshots, type-checking stubs, interactive and
 Windows install helpers and duplicate unminified web assets are omitted. All included
 upstream files are unmodified; `VENDOR.md` is a local provenance note. The
 image build copies the tree to `/home/pi/bthidhub` and applies one patch,
-`build/patches/unlock-web.patch`, which changes `PiAuthorizationPolicy` in
-`web.py` so the web control panel accepts every request without a login.
-Nothing else in bthidhub is changed.
+`build/patches/unlock-web.patch`, which adds `PiIdentityPolicy` and changes
+`PiAuthorizationPolicy` in `web.py`, so every web request is treated as the
+`pi` user without a login session. Nothing else in bthidhub is changed.
 
 Upstream's optional `mypyc` step is skipped because the pinned mypy 2.3.0
 reports type errors in upstream `hid_devices.py`; upstream notes the project

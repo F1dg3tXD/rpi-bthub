@@ -1,4 +1,6 @@
 import ast
+import asyncio
+import importlib.util
 import os
 import shlex
 import shutil
@@ -6,7 +8,9 @@ import stat
 import subprocess
 import sys
 import tempfile
+import types
 import unittest
+from unittest import mock
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 PAYLOAD = os.path.join(ROOT, "image/root")
@@ -165,21 +169,20 @@ class ImagerCustomShimTests(unittest.TestCase):
 
 
 class WebUnlockPatchTests(unittest.TestCase):
-    def test_patch_changes_only_web_authorisation(self):
+    def test_patch_unlocks_web_without_a_session(self):
         with tempfile.TemporaryDirectory() as temp:
             shutil.copytree(VENDOR, temp, dirs_exist_ok=True)
             result = subprocess.run(
                 ["patch", "-p1", "-i", PATCH], cwd=temp,
                 capture_output=True, text=True)
             self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
-            original_tree = os.path.join(temp, "web.py")
-            tree = ast.parse(open(original_tree, encoding="utf-8").read())
-            policy = None
-            for node in tree.body:
-                if isinstance(node, ast.ClassDef) and \
-                        node.name == "PiAuthorizationPolicy":
-                    policy = node
-            self.assertIsNotNone(policy)
+            patched = os.path.join(temp, "web.py")
+            with open(patched, encoding="utf-8") as handle:
+                source = handle.read()
+            tree = ast.parse(source)
+            classes = {node.name: node for node in tree.body
+                       if isinstance(node, ast.ClassDef)}
+            policy = classes["PiAuthorizationPolicy"]
             methods = {n.name: n for n in policy.body
                        if isinstance(n, (ast.FunctionDef, ast.AsyncFunctionDef))}
             auth = methods["authorized_userid"]
@@ -192,8 +195,82 @@ class WebUnlockPatchTests(unittest.TestCase):
             self.assertEqual(len(returns), 1)
             self.assertIsInstance(returns[0].value, ast.Constant)
             self.assertIs(returns[0].value.value, True)
-            compile(open(original_tree, encoding="utf-8").read(),
-                    original_tree, "exec")
+
+            identity = classes["PiIdentityPolicy"]
+            self.assertEqual([ast.unparse(base) for base in identity.bases],
+                             ["SessionIdentityPolicy"])
+            identify = next(
+                n for n in identity.body
+                if isinstance(n, ast.AsyncFunctionDef)
+                and n.name == "identify")
+            returns = [n for n in ast.walk(identify) if isinstance(n, ast.Return)]
+            self.assertEqual(len(returns), 1)
+            self.assertIsInstance(returns[0].value, ast.Name)
+            self.assertEqual(returns[0].value.id, "PI_USER")
+            web_calls = [n.func.id for n in ast.walk(classes["Web"])
+                         if isinstance(n, ast.Call)
+                         and isinstance(n.func, ast.Name)]
+            self.assertIn("PiIdentityPolicy", web_calls)
+            self.assertNotIn("SessionIdentityPolicy", web_calls)
+            compile(source, patched, "exec")
+
+            class FakeSessionIdentityPolicy:
+                async def identify(self, request):
+                    return None
+
+                async def remember(self, request, response, identity):
+                    pass
+
+                async def forget(self, request, response):
+                    pass
+
+            aiohttp = types.ModuleType("aiohttp")
+            aiohttp.web = types.SimpleNamespace()
+            aiohttp.WSMessage = object()
+            session = types.ModuleType("aiohttp_session")
+            session.SimpleCookieStorage = object
+            session.session_middleware = lambda *args, **kwargs: None
+            security = types.ModuleType("aiohttp_security")
+            security.check_authorized = object()
+            security.is_anonymous = object()
+            security.authorized_userid = object()
+            security.remember = object()
+            security.forget = object()
+            security.setup = object()
+            security.SessionIdentityPolicy = FakeSessionIdentityPolicy
+            security_abc = types.ModuleType("aiohttp_security.abc")
+            security_abc.AbstractAuthorizationPolicy = type(
+                "AbstractAuthorizationPolicy", (), {})
+            password = types.ModuleType("password")
+            hid_devices = types.ModuleType("hid_devices")
+            hid_devices.HIDDeviceRegistry = type("HIDDeviceRegistry", (), {})
+            bluetooth_devices = types.ModuleType("bluetooth_devices")
+            bluetooth_devices.BluetoothDeviceRegistry = type(
+                "BluetoothDeviceRegistry", (), {})
+            stubs = {
+                "aiohttp": aiohttp,
+                "aiohttp_security": security,
+                "aiohttp_security.abc": security_abc,
+                "aiohttp_session": session,
+                "password": password,
+                "hid_devices": hid_devices,
+                "bluetooth_devices": bluetooth_devices,
+            }
+            spec = importlib.util.spec_from_file_location(
+                "patched_bthidhub_web_test", patched)
+            module = importlib.util.module_from_spec(spec)
+            with mock.patch.dict(sys.modules, stubs):
+                spec.loader.exec_module(module)
+
+            async def authorise():
+                policy = module.PiIdentityPolicy()
+                identity = await policy.identify(None)
+                self.assertEqual(identity, "pi")
+                authz = module.PiAuthorizationPolicy()
+                self.assertEqual(await authz.authorized_userid(identity), "pi")
+                self.assertTrue(await authz.permits(identity, "use"))
+
+            asyncio.run(authorise())
 
     def test_patch_rejects_modified_source(self):
         with tempfile.TemporaryDirectory() as temp:

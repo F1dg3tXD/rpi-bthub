@@ -310,7 +310,10 @@ def main():
         image_web = debugfs_cat(rootfs, "/home/pi/bthidhub/web.py")
         check("bthidhub web interface is unlocked",
               image_web == expected_web and b"return PI_USER" in image_web
-              and b"return True" in image_web)
+              and b"return True" in image_web
+              and b"class PiIdentityPolicy(SessionIdentityPolicy):"
+                  in image_web
+              and b"policy = PiIdentityPolicy()" in image_web)
         missing = []
         changed = []
         for current, dirs, files in os.walk(vendor):

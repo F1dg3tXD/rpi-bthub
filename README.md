@@ -375,8 +375,9 @@ The host tests (85 tests) cover:
   service ordering without boot cycles, payload application in a fake root
   (masks, enable links, `shadow`, hostname, Imager helper backup), the Imager
   customisation shim ignoring client Wi-Fi and SSH while keeping country, the
-  remapper launcher, and that the unlock patch changes only
-  `PiAuthorizationPolicy` (`tests/test_payload.py`);
+  remapper launcher, and that the unlock patch supplies the `pi` identity
+  without a session, so the web interface opens without a login
+  (`tests/test_payload.py`);
 * Raspberry Pi Imager support: Wi-Fi country parsing/override and optional
   password security in `wifi_config.py`, local and hosted manifest
   creation/checking, URL and date validation, icon and release workflow checks
