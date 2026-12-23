@@ -1,0 +1,29 @@
+--- a/hid_devices.py
++++ b/hid_devices.py
+@@ -410,7 +410,9 @@
+         if device_id in self.devices_config:
+             if CAPTURE_ELEMENT in self.devices_config[device_id]:
+                 return self.devices_config[device_id][CAPTURE_ELEMENT]
+-        return False
++        # Capture HID devices by default so they work as Bluetooth HID
++        # devices without enabling each one in the web interface.
++        return True
+ 
+     def __get_configured_device_filter(self, device_id: str) -> HIDMessageFilter:
+         if device_id in self.devices_config:
+@@ -420,10 +422,11 @@
+         return FILTERS["_"]["func"]
+ 
+     def get_hid_devices_with_config(self) -> _HIDDevices:
++        # The web interface shows capture on unless a device was turned off.
+         for device in self.devices:
+-            if device["id"] in self.devices_config:
+-                device[CAPTURE_ELEMENT] = self.devices_config[device["id"]].get(CAPTURE_ELEMENT, False)
+-                if FILTER_ELEMENT in self.devices_config[device["id"]]:
+-                    device[FILTER_ELEMENT] =  self.devices_config[device["id"]][FILTER_ELEMENT]
++            config = self.devices_config.get(device["id"], {})
++            device[CAPTURE_ELEMENT] = config.get(CAPTURE_ELEMENT, True)
++            if FILTER_ELEMENT in config:
++                device[FILTER_ELEMENT] =  config[FILTER_ELEMENT]
+         f = tuple({"id": k, "name": v["name"]} for k,v in FILTERS.items())
+         return {"devices": self.devices, "filters": f, "input_devices": self.input_devices}

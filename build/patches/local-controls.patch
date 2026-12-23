@@ -1,0 +1,678 @@
+diff -ruN a/adapter.py b/adapter.py
+--- a/adapter.py	2026-12-23 14:27:48.647502373 -0800
++++ b/adapter.py	2026-12-23 14:27:48.648227226 -0800
+@@ -54,6 +54,7 @@
+         self.initialising_adapter = False
+         self.scan_start_time: datetime | None = None
+         self.discoverable_start_time: datetime | None = None
++        self.auto_confirm_pairing = False
+         self.on_agent_action_handler: Callable[[Action], Coroutine[None, None, None]] | None = None
+         self.on_interface_changed_handler: Callable[[], Coroutine[None, None, None]] | None = None
+         asyncio.run_coroutine_threadsafe(self.init(), loop=self.loop)
+@@ -115,6 +116,10 @@
+             await asyncio.sleep(2)
+ 
+         self.alias = DEVICE_NAME
++        if self.discoverable:
++            # Do not leave stale discoverable/pairable state from a previous
++            # process running after a remapper restart.
++            self.stop_discoverable()
+         await self.bluetooth_devices.remove_devices()
+         self.bluetooth_devices.add_devices()
+         self.initialising_adapter = False
+@@ -129,6 +134,8 @@
+             self.wait_till_adapter_present_then_init_sync()
+ 
+         elif INPUT_HOST_INTERFACE in interfaces:
++            if self.discoverable:
++                self.stop_discoverable()
+             self.bluetooth_devices.add_device(obj_name, True)
+ 
+         elif INPUT_DEVICE_INTERFACE in interfaces:
+@@ -136,6 +143,9 @@
+ 
+     def interfaces_removed(self, obj_name: str, interfaces: Container[str]) -> None:
+         if (obj_name==ADAPTER_OBJECT or obj_name==ROOT_OBJECT):
++            self.auto_confirm_pairing = False
++            if self.agent is not None:
++                self.agent.set_auto_confirm(False)
+             self.adapter = None
+             asyncio.run_coroutine_threadsafe(self.bluetooth_devices.remove_devices(), loop=self.loop)
+             print("Bluetooth adapter removed. Stopping")
+@@ -147,6 +157,7 @@
+     def register_agent(self) -> None:
+         if not self.agent_published:
+             self.agent = Agent()
++            self.agent.set_auto_confirm(self.auto_confirm_pairing)
+             self.agent.set_on_agent_action_handler(self.on_agent_action)
+             self.bus.publish_object(DBUS_PATH_AGENT, self.agent)
+             self.agent_published = True
+@@ -177,15 +188,24 @@
+         if self.adapter is not None and self.adapter.Discovering:
+             self.stop_scan()
+ 
+-    def start_discoverable(self) -> None:
++    def start_discoverable(self, auto_confirm: bool = False) -> None:
+         if self.adapter is not None:
++            self.auto_confirm_pairing = auto_confirm
++            if self.agent is not None:
++                self.agent.set_auto_confirm(auto_confirm)
+             self.discoverable_start_time = datetime.now()
++            self.pairable_timeout = 0
++            self.pairable = True
+             self.discoverable = True
+             self.discoverable_timeout = 0
+             asyncio.run_coroutine_threadsafe(self.__shutdown_discoverable(), loop=self.loop)
+ 
+     def stop_discoverable(self) -> None:
++        self.auto_confirm_pairing = False
++        if self.agent is not None:
++            self.agent.set_auto_confirm(False)
+         if self.adapter is not None:
++            self.pairable = False
+             self.discoverable = False
+ 
+     async def __shutdown_discoverable(self) -> None:
+@@ -195,7 +215,7 @@
+                 and (self.discoverable_start_time+timedelta(seconds=120))>datetime.now():
+             await asyncio.sleep(1)
+         if self.adapter is not None and self.discoverable:
+-            self.discoverable = False
++            self.stop_discoverable()
+ 
+     def agent_request_confirmation_response(self, device: str, passkey: str, confirmed: bool) -> None:
+         if self.agent_published and self.agent is not None:
+@@ -327,3 +347,27 @@
+         if self.adapter is None:
+             return
+         self.adapter.DiscoverableTimeout = new_value
++
++    @property
++    def pairable(self) -> bool:
++        if self.adapter is None:
++            return False
++        return self.adapter.Pairable
++
++    @pairable.setter
++    def pairable(self, new_value: bool) -> None:
++        if self.adapter is None:
++            return
++        self.adapter.Pairable = new_value
++
++    @property
++    def pairable_timeout(self) -> int:
++        if self.adapter is None:
++            return 0
++        return self.adapter.PairableTimeout
++
++    @pairable_timeout.setter
++    def pairable_timeout(self, new_value: int) -> None:
++        if self.adapter is None:
++            return
++        self.adapter.PairableTimeout = new_value
+diff -ruN a/agent.py b/agent.py
+--- a/agent.py	2026-12-23 14:27:48.648932360 -0800
++++ b/agent.py	2026-12-23 14:27:48.649595544 -0800
+@@ -42,6 +42,7 @@
+         self.on_agent_action_handler: Callable[[Action], None] | None = None
+         self.request_confirmation_device: dt.ObjPath | None = None
+         self.request_confirmation_passkey: str | None = None
++        self.auto_confirm = False
+         self.__dbus_xml__ = '<node><!--Specifies Agent--><interface name="org.bluez.Agent1"><method name="AuthorizeService"><arg name="device" type="o" direction="in" /><arg name="uuid" type="s" direction="in" /></method><method name="Cancel" /><method name="DisplayPinCode"><arg name="device" type="o" direction="in" /><arg name="pincode" type="s" direction="in" /></method><method name="Release" /><method name="RequestAuthorization"><arg name="device" type="o" direction="in" /></method><method name="RequestConfirmation"><arg name="device" type="o" direction="in" /><arg name="passkey" type="u" direction="in" /></method><method name="RequestPasskey"><arg name="device" type="o" direction="in" /><arg name="return" type="u" direction="out" /></method><method name="RequestPinCode"><arg name="device" type="o" direction="in" /><arg name="return" type="s" direction="out" /></method></interface></node>'
+ 
+     def Release(self) -> None:
+@@ -59,10 +60,14 @@
+ 
+     def RequestPinCode(self, device: dt.ObjPath) -> dt.Str:
+         set_trusted(device)
++        if self.auto_confirm:
++            return "0000"
+         return ask("Enter PIN Code: ")
+ 
+     def RequestPasskey(self, device: dt.ObjPath) -> dt.UInt32:
+         set_trusted(device)
++        if self.auto_confirm:
++            return dt.UInt32(0)
+         passkey = int(ask("Enter passkey: "))
+         return dt.UInt32(passkey)
+ 
+@@ -70,6 +75,12 @@
+         self.on_agent_action({'action':'display_pin_code', 'pincode':pincode, 'device':device})
+ 
+     def RequestConfirmation(self, device: dt.ObjPath, passkey: dt.UInt32) -> None:
++        if self.auto_confirm:
++            self.request_confirmation_device = None
++            self.request_confirmation_passkey = None
++            set_trusted(device)
++            self.on_agent_action({'action':'service_autorised', 'device':device})
++            return
+         self.request_confirmation_device = device
+         self.request_confirmation_passkey = str(passkey).zfill(6)
+         self.on_agent_action({'action':'confirm_passkey', 'passkey':str(passkey).zfill(6), 'device':device})
+@@ -82,6 +93,9 @@
+             self.request_confirmation_passkey = None
+ 
+     def RequestAuthorization(self, device: dt.ObjPath) -> None:
++        if self.auto_confirm:
++            set_trusted(device)
++            return
+         auth = ask("Authorize? (yes/no): ")
+         if (auth != "yes"):
+             raise Exception("Pairing rejected")
+@@ -96,3 +110,7 @@
+ 
+     def set_on_agent_action_handler(self, handler: Callable[[Action], None]) -> None:
+         self.on_agent_action_handler = handler
++
++    def set_auto_confirm(self, value: bool) -> None:
++        """Accept pairing requests automatically while pairing mode is on."""
++        self.auto_confirm = value
+diff -ruN a/compatibility_device.py b/compatibility_device.py
+--- a/compatibility_device.py	2026-12-23 14:27:48.650162118 -0800
++++ b/compatibility_device.py	2026-12-23 14:27:48.650876702 -0800
+@@ -4,6 +4,8 @@
+ from evdev import InputDevice, categorize, ecodes
+ from hidtools.uhid import UHIDDevice
+ 
++import local_controls
++
+ CONSUMER_KEYS_EVENT_TO_USAGE_FLAG_MAPPING: Final = {
+     ecodes.KEY_NEXTSONG : 0x01, # Usage (Scan Next Track)
+     ecodes.KEY_PREVIOUSSONG : 0x02, # Usage (Scan Previous Track)
+@@ -143,6 +145,8 @@
+         self.loop = loop
+         self.ev_device = InputDevice(device_path)
+         self.ev_device.grab()
++        self.requires_fn = ecodes.KEY_FN in self.ev_device.capabilities().get(
++            ecodes.EV_KEY, [])
+         self.hidraw_device = UHIDDevice()
+         self.hidraw_device.name = "BT HID Hub Virtual Hid Raw Keyboard"
+         self.hidraw_device.info = (0x06, 0x0001, 0x0001)  # 0x06 - BUS_VIRTUAL, vendor id 1 product id 1
+@@ -158,6 +162,9 @@
+ 
+     async def __read_events(self) -> None:
+         async for ev in self.ev_device.async_read_loop():
++            if ev.type == ecodes.EV_KEY:
++                local_controls.handle_key(
++                    self.device_path, ev.code, ev.value, self.requires_fn)
+             if ev.type == ecodes.EV_KEY and ev.value < 2:
+                 print(categorize(ev))
+                 if ev.code in CONSUMER_KEYS_EVENT_TO_USAGE_FLAG_MAPPING:
+diff -ruN a/hid_devices.py b/hid_devices.py
+--- a/hid_devices.py	2026-12-23 14:27:48.651495836 -0800
++++ b/hid_devices.py	2026-12-23 14:27:48.652070931 -0800
+@@ -20,6 +20,7 @@
+ 
+ from bluetooth_devices import BluetoothDeviceRegistry
+ from compatibility_device import CompatibilityModeDevice
++import local_controls
+ 
+ HIDMessageFilter: TypeAlias = Callable[[bytes], bytes | None]
+ 
+@@ -72,6 +73,7 @@
+ REPORT_ID_PATTERN: Final = re.compile(r"(a10185)(..)")
+ SDP_TEMPLATE_PATH: Final = Path("sdp_record_template.xml")  # Path(__file__).with_name("sdp_record_template.xml")
+ SDP_OUTPUT_PATH: Final = Path("/etc/bluetooth/sdp_record.xml")
++VIRTUAL_KEYBOARD_NAME: Final = "BT HID Hub Virtual Hid Raw Keyboard"
+ 
+ FILTERS: Final[dict[str, FilterDict]] = {"_": {"name": "No filter", "func": lambda m: m}}
+ for mod_path in FILTERS_PATH.glob("*.py"):
+@@ -144,6 +146,9 @@
+             self.events_devices.append(event_device)
+         self.hidraw_file: int | None = os.open('/dev/'+self.hidraw, os.O_RDWR | os.O_NONBLOCK)
+         loop.add_reader(self.hidraw_file, self.hidraw_event)
++        self.hotkey_tasks = []
++        self.hotkey_gate = None
++        self.__start_hotkeys()
+         print("HID Device ",self.device_id," created")
+         desc = "".join(f"{b:02x}" for b in _HIDIOCGRDESC(self.hidraw_file))
+         # Replace report IDs, so they can be remapped later.
+@@ -156,6 +161,41 @@
+     def set_device_filter(self, filter: HIDMessageFilter) -> None:
+         self.filter = filter
+ 
++    def __start_hotkeys(self) -> None:
++        if self.name == VIRTUAL_KEYBOARD_NAME:
++            # Compatibility mode detects hotkeys on the physical device;
++            # the virtual keyboard only suppresses their forwarded reports.
++            self.hotkey_gate = local_controls.KeyboardReportGate()
++            return
++        key_caps = []
++        for event_device in self.events_devices:
++            try:
++                caps = event_device.capabilities()
++            except OSError:
++                continue
++            key_caps.append(caps.get(evdev.ecodes.EV_KEY, []))
++        if not any(evdev.ecodes.KEY_TAB in keys for keys in key_caps):
++            return
++        requires_fn = any(
++            local_controls.KEY_FN in keys for keys in key_caps)
++        if not requires_fn:
++            self.hotkey_gate = local_controls.KeyboardReportGate()
++        for event_device in self.events_devices:
++            task = asyncio.run_coroutine_threadsafe(
++                self.__read_hotkeys(event_device, requires_fn), loop=self.loop)
++            self.hotkey_tasks.append(task)
++
++    async def __read_hotkeys(self, event_device, requires_fn: bool) -> None:
++        try:
++            async for event in event_device.async_read_loop():
++                if event.type == evdev.ecodes.EV_KEY:
++                    local_controls.handle_key(
++                        self.device_id, event.code, event.value, requires_fn)
++        except asyncio.CancelledError:
++            raise
++        except Exception as exc:
++            print("Hotkey reader for ", self.device_id, " stopped: ", exc)
++
+     def hidraw_event(self) -> None:
+         if self.hidraw_file is None:
+             return
+@@ -168,18 +208,23 @@
+             self.hidraw_file = None
+             print("HID device ",self.device_id, " exception on read. closing")
+             return
+-        tm = self.filter(msg)
+-        if tm is None or self.device_registry.bluetooth_devices is None:
+-            return
+-        if tm == b'\xff':
+-            self.device_registry.bluetooth_devices.switch_host()
+-            self.indicate_switch_with_mouse_movement()
+-        else:
+-            if self.internal_ids:
+-                tm = b"\xa1" + self.mapped_ids[tm[0]] + tm[1:]
++        reports = [msg]
++        if self.hotkey_gate is not None:
++            reports = self.hotkey_gate.process(msg)
++        for report in reports:
++            tm = self.filter(report)
++            if tm is None or self.device_registry.bluetooth_devices is None:
++                continue
++            if tm == b'\xff':
++                self.device_registry.bluetooth_devices.switch_host()
++                self.indicate_switch_with_mouse_movement()
+             else:
+-                tm = b"\xa1" + self.mapped_ids["_"] + tm
+-            self.device_registry.bluetooth_devices.send_message(tm, True, False)
++                if self.internal_ids:
++                    tm = b"\xa1" + self.mapped_ids[tm[0]] + tm[1:]
++                else:
++                    tm = b"\xa1" + self.mapped_ids["_"] + tm
++                self.device_registry.bluetooth_devices.send_message(
++                    tm, True, False)
+ 
+     def indicate_switch_with_mouse_movement(self) -> None:
+         """Move mouse in circular direction so user can see which host is active now"""
+@@ -213,6 +258,9 @@
+ 
+     def finalise(self) -> None:
+         #close file
++        for task in self.hotkey_tasks:
++            task.cancel()
++        self.hotkey_tasks = []
+         for event_device in self.events_devices:
+             try:
+                 event_device.ungrab()
+diff -ruN a/local_controls.py b/local_controls.py
+--- a/local_controls.py	1969-12-31 16:00:00.000000000 -0800
++++ b/local_controls.py	2026-12-23 14:27:48.653784795 -0800
+@@ -0,0 +1,337 @@
++# Copyright © bthidhub contributors
++"""Local keyboard hotkeys, Wi-Fi toggle and pairing LED for this image.
++
++Two local shortcuts are handled by the hub:
++
++* Fn + Super + Tab toggles the pairing Wi-Fi access point.
++* Fn + Super + Shift toggles Bluetooth pairing mode and blinks the power LED
++  while pairing mode is active.
++
++Some keyboards, including the Raspberry Pi 400 internal keyboard, never report
++the Fn key to the host; the keyboard controller only changes the key usage of
++the following key.  On a keyboard whose evdev device does not advertise
++KEY_FN, Super + Tab and Super + Shift are used directly.  Keyboards that report
++KEY_FN must hold Fn as well.
++"""
++
++import asyncio
++import subprocess
++from pathlib import Path
++
++# Linux input event codes (linux/input-event-codes.h), kept as numbers so this
++# module has no dependency on evdev and can be tested on the build host.
++KEY_TAB = 15
++KEY_LEFTSHIFT = 42
++KEY_RIGHTSHIFT = 54
++KEY_LEFTCTRL = 29
++KEY_RIGHTCTRL = 97
++KEY_LEFTALT = 56
++KEY_RIGHTALT = 100
++KEY_LEFTMETA = 125
++KEY_RIGHTMETA = 126
++KEY_FN = 464
++
++META_KEYS = frozenset((KEY_LEFTMETA, KEY_RIGHTMETA))
++SHIFT_KEYS = frozenset((KEY_LEFTSHIFT, KEY_RIGHTSHIFT))
++CTRL_ALT_KEYS = frozenset(
++    (KEY_LEFTCTRL, KEY_RIGHTCTRL, KEY_LEFTALT, KEY_RIGHTALT))
++FN_KEYS = frozenset((KEY_FN,))
++PAIRING_MODIFIERS = META_KEYS | SHIFT_KEYS | FN_KEYS
++
++HID_KEY_TAB = 0x2B
++
++WIFI_SERVICE = "bthidhub-wifi.service"
++LED_ROOT = "/sys/class/leds"
++LED_CANDIDATES = ("PWR", "ACT", "led1", "led0")
++BLINK_ON_MS = 250
++BLINK_OFF_MS = 250
++PAIRING_POLL_SECONDS = 0.5
++
++
++class HotkeyDetector:
++    """Turn key events from one device into local hotkey actions."""
++
++    def __init__(self, requires_fn):
++        self.requires_fn = bool(requires_fn)
++        self.pressed = set()
++        self._wifi_held = False
++        self._pairing_held = False
++        self._pairing_blocked = True
++
++    def feed(self, code, value):
++        actions = []
++        if value not in (0, 1):
++            return actions
++        if value == 1:
++            self.pressed.add(code)
++        else:
++            self.pressed.discard(code)
++
++        meta = bool(self.pressed & META_KEYS)
++        shift = bool(self.pressed & SHIFT_KEYS)
++        other_modifier = bool(self.pressed & CTRL_ALT_KEYS)
++        fn_ok = (KEY_FN in self.pressed) if self.requires_fn else True
++
++        wifi_held = (meta and fn_ok and not shift and not other_modifier
++                     and KEY_TAB in self.pressed)
++        if wifi_held and not self._wifi_held:
++            actions.append("toggle_wifi")
++        self._wifi_held = wifi_held
++
++        pairing_held = meta and fn_ok and shift
++        if pairing_held and not self._pairing_held:
++            self._pairing_blocked = bool(self.pressed - PAIRING_MODIFIERS)
++        elif pairing_held and value == 1 and code not in PAIRING_MODIFIERS:
++            self._pairing_blocked = True
++        if not pairing_held and self._pairing_held:
++            if not self._pairing_blocked:
++                actions.append("toggle_pairing")
++                self._pairing_blocked = True
++        self._pairing_held = pairing_held
++        return actions
++
++
++class KeyboardReportGate:
++    """Hold modifier-only boot keyboard reports so hotkeys do not leak.
++
++    Some keyboards, including the Raspberry Pi 400 internal keyboard, never
++    report Fn.  Their 8-byte boot keyboard reports (modifier byte, reserved
++    byte, six key slots) cannot distinguish Fn+Super+Tab/Super+Shift from
++    Super+Tab/Super+Shift.  This gate buffers reports that only hold GUI or
++    Shift and drops the whole report sequence for the two local hotkeys.
++    Ordinary shortcuts and typing flush the buffered modifier reports first.
++    A leading report ID 1 (compatibility mode's virtual keyboard) is allowed.
++    """
++
++    GUI_MASK = 0x08 | 0x80
++    SHIFT_MASK = 0x02 | 0x20
++    ALLOWED_MASK = GUI_MASK | SHIFT_MASK
++
++    def __init__(self):
++        self.buffer = []
++        self.pairing_chord = False
++        self.swallow = False
++        self.passthrough = False
++
++    def _clear(self):
++        self.buffer = []
++        self.pairing_chord = False
++
++    @staticmethod
++    def _body(msg):
++        # Compatibility mode's virtual keyboard prefixes report ID 1.
++        if len(msg) == 9 and msg[0] == 1:
++            return msg[1:]
++        return msg
++
++    def process(self, msg):
++        """Return reports to forward; an empty list drops the report."""
++        body = self._body(msg)
++        if self.swallow:
++            if (len(body) == 8 and body[0] == 0
++                    and not any(body[2:8])):
++                self.swallow = False
++            return []
++        if len(body) != 8:
++            pending = self.buffer
++            self._clear()
++            self.passthrough = False
++            return pending + [msg]
++        mods = body[0]
++        keys = [b for b in body[2:8] if b]
++        if self.passthrough:
++            if mods == 0 and not keys:
++                self.passthrough = False
++            return [msg]
++        only_mods = (not keys and mods != 0
++                     and (mods & ~self.ALLOWED_MASK) == 0)
++        neutral = not keys and mods == 0
++        if only_mods:
++            self.buffer.append(msg)
++            if (mods & self.GUI_MASK) and (mods & self.SHIFT_MASK):
++                self.pairing_chord = True
++            return []
++        if neutral:
++            if not self.buffer:
++                return [msg]
++            pending = self.buffer
++            pairing = self.pairing_chord
++            self._clear()
++            if pairing:
++                return []
++            return pending + [msg]
++        if (keys and (mods & self.GUI_MASK)
++                and not (mods & ~self.GUI_MASK)
++                and HID_KEY_TAB in keys):
++            self._clear()
++            self.swallow = True
++            return []
++        pending = self.buffer + [msg]
++        self._clear()
++        self.passthrough = True
++        return pending
++
++
++class PowerLed:
++    """Blink the Raspberry Pi power LED with the kernel timer trigger."""
++
++    def __init__(self, root=LED_ROOT, candidates=LED_CANDIDATES):
++        self.path = self._find(Path(root), candidates)
++        self.active = False
++        self._saved_trigger = None
++        self._saved_brightness = None
++
++    @staticmethod
++    def _find(root, candidates):
++        for name in candidates:
++            path = root / name
++            if (path / "trigger").exists():
++                return path
++        return None
++
++    def _read(self, name):
++        return (self.path / name).read_text().strip()
++
++    def _write(self, name, value):
++        (self.path / name).write_text(str(value))
++
++    @staticmethod
++    def _active_trigger(text):
++        for token in text.split():
++            if token.startswith("[") and token.endswith("]"):
++                return token[1:-1]
++        return "none"
++
++    def blink(self):
++        if self.path is None:
++            return False
++        if self.active:
++            return True
++        try:
++            self._saved_trigger = self._active_trigger(self._read("trigger"))
++            self._saved_brightness = self._read("brightness")
++            max_brightness = self._read("max_brightness")
++            self._write("trigger", "none")
++            self._write("brightness", max_brightness)
++            self._write("trigger", "timer")
++            self._write("delay_on", BLINK_ON_MS)
++            self._write("delay_off", BLINK_OFF_MS)
++        except OSError as exc:
++            print("local_controls: cannot blink power LED: %s" % exc,
++                  flush=True)
++            self._restore_quiet()
++            self._saved_trigger = None
++            self._saved_brightness = None
++            return False
++        self.active = True
++        return True
++
++    def _restore_quiet(self):
++        if self._saved_trigger is None:
++            return
++        try:
++            self._write("trigger", "none")
++            if self._saved_trigger != "none":
++                self._write("trigger", self._saved_trigger)
++            elif self._saved_brightness is not None:
++                self._write("brightness", self._saved_brightness)
++        except OSError as exc:
++            print("local_controls: cannot restore power LED: %s" % exc,
++                  flush=True)
++
++    def restore(self):
++        if self.path is None or not self.active:
++            return
++        self.active = False
++        self._restore_quiet()
++        self._saved_trigger = None
++        self._saved_brightness = None
++
++
++def toggle_wifi(service=WIFI_SERVICE):
++    """Ask bthidhub-wifi.service to toggle the access point."""
++    command = [
++        "systemctl", "kill", "--kill-whom=main",
++        "--signal=SIGUSR1", service,
++    ]
++    try:
++        subprocess.Popen(command, stdout=subprocess.DEVNULL,
++                         stderr=subprocess.DEVNULL)
++    except OSError as exc:
++        print("local_controls: cannot signal %s: %s" % (service, exc),
++              flush=True)
++
++
++class LocalControls:
++    """Connect hotkeys to Wi-Fi, pairing mode and the power LED."""
++
++    def __init__(self, adapter, loop, led=None, wifi_toggler=None):
++        self.adapter = adapter
++        self.loop = loop
++        self.led = led if led is not None else PowerLed()
++        self.wifi_toggler = wifi_toggler or toggle_wifi
++        self.detectors = {}
++
++    def feed(self, device_key, code, value, requires_fn):
++        detector = self.detectors.get(device_key)
++        if detector is None or detector.requires_fn != bool(requires_fn):
++            detector = HotkeyDetector(requires_fn)
++            self.detectors[device_key] = detector
++        for action in detector.feed(code, value):
++            if action == "toggle_wifi":
++                self.wifi_toggler()
++            elif action == "toggle_pairing":
++                self.toggle_pairing()
++
++    def toggle_pairing(self):
++        adapter = self.adapter
++        if adapter is None:
++            print("local_controls: Bluetooth adapter is not ready",
++                  flush=True)
++            return False
++        try:
++            if adapter.discoverable:
++                adapter.stop_discoverable()
++            else:
++                adapter.start_discoverable(auto_confirm=True)
++        except Exception as exc:
++            print("local_controls: cannot change pairing mode: %s" % exc,
++                  flush=True)
++            return False
++        self.sync_led()
++        return True
++
++    def sync_led(self):
++        discoverable = False
++        if self.adapter is not None:
++            try:
++                discoverable = bool(self.adapter.discoverable)
++            except Exception:
++                discoverable = False
++        if discoverable and not self.led.active:
++            self.led.blink()
++        elif not discoverable and self.led.active:
++            self.led.restore()
++        return discoverable
++
++    async def _watch_pairing(self):
++        while True:
++            self.sync_led()
++            await asyncio.sleep(PAIRING_POLL_SECONDS)
++
++    def start(self):
++        asyncio.run_coroutine_threadsafe(self._watch_pairing(), loop=self.loop)
++
++
++_controls = None
++
++
++def set_controls(controls):
++    global _controls
++    _controls = controls
++
++
++def handle_key(device_key, code, value, requires_fn):
++    controls = _controls
++    if controls is not None:
++        controls.feed(device_key, code, value, requires_fn)
+diff -ruN a/remapper.py b/remapper.py
+--- a/remapper.py	2026-12-23 14:27:48.652640215 -0800
++++ b/remapper.py	2026-12-23 14:27:48.653192760 -0800
+@@ -10,6 +10,7 @@
+ from adapter import BluetoothAdapter
+ from bluetooth_devices import *
+ from hid_devices import *
++from local_controls import LocalControls, set_controls
+ from web import Web
+ 
+ if __name__ == "__main__":
+@@ -23,6 +24,9 @@
+     hid_devices.set_bluetooth_devices(bluetooth_devices)
+     bluetooth_devices.set_hid_devices(hid_devices)
+     adapter = BluetoothAdapter(bus, loop, bluetooth_devices, hid_devices)
++    controls = LocalControls(adapter, loop)
++    set_controls(controls)
++    controls.start()
+     web = Web(loop, adapter, bluetooth_devices, hid_devices)
+     loop.run_forever()
+ 

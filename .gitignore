@@ -13,7 +13,7 @@ build/**
 !build/rpi400-btkbd-icon.png
 !build/verify_image.py
 !build/patches/
-!build/patches/unlock-web.patch
+!build/patches/*.patch
 
 # Generated Python and local tool files.
 __pycache__/

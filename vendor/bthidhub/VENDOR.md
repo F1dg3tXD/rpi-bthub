@@ -6,12 +6,24 @@ License: MIT (see `LICENSE`)
 
 Only the files needed to build and run bthidhub in the image are vendored.
 Upstream documentation, screenshots, type-checking stubs, interactive and
-Windows install helpers and duplicate unminified web assets are omitted. All included
-upstream files are unmodified; `VENDOR.md` is a local provenance note. The
-image build copies the tree to `/home/pi/bthidhub` and applies one patch,
-`build/patches/unlock-web.patch`, which adds `PiIdentityPolicy` and changes
-`PiAuthorizationPolicy` in `web.py`, so every web request is treated as the
-`pi` user without a login session. Nothing else in bthidhub is changed.
+Windows install helpers and duplicate unminified web assets are omitted. All
+included upstream files are unmodified; `VENDOR.md` is a local provenance
+note. The image build copies the tree to `/home/pi/bthidhub` and applies every
+patch in `build/patches/` in name order:
+
+* `auto-capture.patch` changes `hid_devices.py` so USB HID devices are captured
+  by default (the web interface's Capture setting starts enabled; an explicit
+  `capture: false` config value is still respected).
+* `local-controls.patch` adds `local_controls.py` and wires it into
+  `hid_devices.py`, `compatibility_device.py` and `remapper.py`: `Fn+Super+Tab`
+  toggles the `pi400kb` access point, `Fn+Super+Shift` toggles pairing mode and
+  blinks the power LED, and `adapter.py` / `agent.py` make pairing mode
+  discoverable, pairable and auto-confirmed for up to 120 s. It also buffers
+  boot keyboard reports so shortcut keys are swallowed on keyboards without
+  `KEY_FN` (including the Pi 400 internal keyboard).
+* `unlock-web.patch` adds `PiIdentityPolicy` and changes
+  `PiAuthorizationPolicy` in `web.py`, so every web request is treated as the
+  `pi` user without a login session.
 
 Upstream's optional `mypyc` step is skipped because the pinned mypy 2.3.0
 reports type errors in upstream `hid_devices.py`; upstream notes the project

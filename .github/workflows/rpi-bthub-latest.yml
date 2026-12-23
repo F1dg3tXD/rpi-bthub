@@ -73,6 +73,8 @@ jobs:
 
           In Raspberry Pi Imager 2.x, open **App Options -> Content Repository -> Edit -> Use custom URL**, paste the manifest URL, and select **Apply & Restart**. Then choose **bthidhub (Raspberry Pi OS Lite 32-bit)** and a Raspberry Pi 4 (covers the Pi 400).
 
+          The image forwards plugged-in USB HID devices by default. The \`pi400kb\` access point starts off; press \`Fn+Super+Tab\` to toggle Wi-Fi and \`Fn+Super+Shift\` to toggle pairing mode (the power LED blinks while pairing mode is active; pairing requests are accepted automatically for up to 120 s). On the Pi 400 keyboard Fn is not reported to Linux, so Super+Tab and Super+Shift work directly; keyboards that report Fn must hold Fn as well.
+
           The image keeps Imager's user account, host name, keyboard, timezone and Wi-Fi country settings. Imager's Wi-Fi network and SSH settings are ignored; configure the pairing access point SSID and optional password in \`/boot/firmware/wpa_supplicant.conf\` on the boot partition.
 
           The manifest uses \`init_format: systemd\`, the format Raspberry Pi OS Bookworm uses. The base image's FAT initramfs \`imager_fixup\` hook rewrites Imager's \`/boot/firstrun.sh\` path for the Bookworm \`/boot/firmware\` boot mount. See the repository README for details.

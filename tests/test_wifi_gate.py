@@ -1,7 +1,5 @@
 import importlib.util
 import os
-import stat
-import tempfile
 import unittest
 from unittest import mock
 
@@ -11,103 +9,6 @@ GATE_PATH = os.path.join(
 SPEC = importlib.util.spec_from_file_location("wifi_gate", GATE_PATH)
 GATE = importlib.util.module_from_spec(SPEC)
 SPEC.loader.exec_module(GATE)
-
-HOST = "org.bluez.InputHost1"
-DEVICE = "org.bluez.Device1"
-INPUT = "org.bluez.Input1"
-
-
-def device_object(host=True, connected=True, input_device=False):
-    interfaces = {}
-    if host:
-        interfaces[HOST] = {"SocketPathCtrl": "/tmp/c", "SocketPathIntr": "/tmp/i"}
-    if input_device:
-        interfaces[INPUT] = {"SocketPathCtrl": "/tmp/c", "SocketPathIntr": "/tmp/i"}
-    if connected is not None:
-        interfaces[DEVICE] = {"Connected": connected, "Alias": "Laptop"}
-    return interfaces
-
-
-class HostConnectedTests(unittest.TestCase):
-    def test_no_devices(self):
-        self.assertFalse(GATE.host_connected({}))
-
-    def test_connected_host_counts(self):
-        objects = {"/org/bluez/hci0/dev_AA": device_object(connected=True)}
-        self.assertTrue(GATE.host_connected(objects))
-
-    def test_disconnected_host_does_not_count(self):
-        objects = {"/org/bluez/hci0/dev_AA": device_object(connected=False)}
-        self.assertFalse(GATE.host_connected(objects))
-
-    def test_input_device_is_not_a_host(self):
-        objects = {"/org/bluez/hci0/dev_AA": device_object(
-            host=False, connected=True, input_device=True)}
-        self.assertFalse(GATE.host_connected(objects))
-
-    def test_host_without_device_properties_counts_as_connected(self):
-        objects = {"/org/bluez/hci0/dev_AA": device_object(connected=None)}
-        self.assertTrue(GATE.host_connected(objects))
-
-    def test_one_connected_host_among_several(self):
-        objects = {
-            "/org/bluez/hci0/dev_AA": device_object(connected=False),
-            "/org/bluez/hci0/dev_BB": device_object(connected=True),
-            "/org/bluez/hci0/dev_CC": device_object(
-                host=False, connected=True, input_device=True),
-        }
-        self.assertTrue(GATE.host_connected(objects))
-
-
-class BluezHostsTests(unittest.TestCase):
-    class Manager:
-        def __init__(self, objects=None, error=None):
-            self.objects = objects or {}
-            self.error = error
-
-        def GetManagedObjects(self):
-            if self.error:
-                raise self.error
-            return self.objects
-
-    class Bus:
-        def __init__(self, manager):
-            self.manager = manager
-
-        def get_proxy(self, service, path, interface):
-            return self.manager
-
-    def make_watcher(self, manager):
-        watcher = object.__new__(GATE.BluezHosts)
-        watcher.bus = self.Bus(manager)
-        return watcher
-
-    def test_connected_reads_host_interface(self):
-        objects = {"/org/bluez/hci0/dev_AA": device_object(connected=True)}
-        self.assertTrue(self.make_watcher(self.Manager(objects)).connected())
-
-    def test_disconnected_and_errors_mean_no_host(self):
-        objects = {"/org/bluez/hci0/dev_AA": device_object(connected=False)}
-        self.assertFalse(self.make_watcher(self.Manager(objects)).connected())
-        watcher = self.make_watcher(self.Manager(error=RuntimeError("no bluez")))
-        self.assertFalse(watcher.connected())
-
-    def test_connected_connects_bus_lazily(self):
-        objects = {"/org/bluez/hci0/dev_AA": device_object(connected=True)}
-        watcher = object.__new__(GATE.BluezHosts)
-        watcher.bus = None
-        with mock.patch.object(GATE, "new_system_bus",
-                               return_value=self.Bus(self.Manager(objects))):
-            self.assertTrue(watcher.connected())
-        self.assertIsNotNone(watcher.bus)
-
-    def test_bus_creation_error_means_no_host(self):
-        watcher = object.__new__(GATE.BluezHosts)
-        watcher.bus = None
-        with mock.patch.object(GATE, "new_system_bus",
-                               side_effect=RuntimeError("no bus")):
-            self.assertFalse(watcher.connected())
-        self.assertIsNone(watcher.bus)
 
 
 class FakeProcess:
@@ -228,6 +129,82 @@ class AccessPointTests(unittest.TestCase):
             ap.start()
         self.assertFalse(ap.up)
         self.assertIsNone(ap.wpa)
+
+
+class GateTests(unittest.TestCase):
+    def make_gate(self):
+        ap = mock.MagicMock()
+        ap.up = False
+        return GATE.Gate(ap), ap
+
+    def test_access_point_is_off_until_toggled(self):
+        gate, ap = self.make_gate()
+        for _ in range(3):
+            gate.step()
+        ap.start.assert_not_called()
+        ap.stop.assert_not_called()
+        ap.check.assert_not_called()
+
+    def test_first_toggle_starts_and_second_toggle_stops(self):
+        gate, ap = self.make_gate()
+
+        def start():
+            ap.up = True
+
+        def stop():
+            ap.up = False
+
+        ap.start.side_effect = start
+        ap.stop.side_effect = stop
+        gate.request_toggle()
+        gate.step()
+        self.assertTrue(ap.up)
+        ap.start.assert_called_once_with()
+
+        gate.step()
+        ap.stop.assert_not_called()
+        gate.request_toggle()
+        gate.step()
+        self.assertFalse(ap.up)
+        ap.stop.assert_called_once_with()
+
+        gate.request_toggle()
+        gate.step()
+        self.assertTrue(ap.up)
+        self.assertEqual(ap.start.call_count, 2)
+
+    def test_next_toggle_wins_if_access_point_dies(self):
+        gate, ap = self.make_gate()
+        ap.start.side_effect = lambda: setattr(ap, "up", True)
+        ap.stop.side_effect = lambda: setattr(ap, "up", False)
+        ap.check.side_effect = lambda: setattr(ap, "up", False)
+        gate.request_toggle()
+        gate.step()
+        gate.step()
+        ap.check.assert_called_once_with()
+        self.assertFalse(ap.up)
+        gate.request_toggle()
+        gate.step()
+        self.assertTrue(ap.up)
+
+    def test_two_quick_toggle_requests_are_kept(self):
+        gate, ap = self.make_gate()
+        ap.start.side_effect = lambda: setattr(ap, "up", True)
+        ap.stop.side_effect = lambda: setattr(ap, "up", False)
+        gate.request_toggle()
+        gate.request_toggle()
+        gate.step()
+        self.assertTrue(ap.up)
+        gate.step()
+        self.assertFalse(ap.up)
+
+    def test_sigusr1_is_the_toggle_signal(self):
+        with open(GATE_PATH, encoding="utf-8") as handle:
+            source = handle.read()
+        self.assertIn("signal.SIGUSR1", source)
+        self.assertIn("gate.request_toggle()", source)
+        self.assertNotIn("Bluetooth", source)
+        self.assertNotIn("InputHost1", source)
 
 
 if __name__ == "__main__":

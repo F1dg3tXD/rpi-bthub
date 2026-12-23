@@ -99,12 +99,14 @@ log "recording the unmodified tree"
 python3 "$HERE/image_tree.py" snapshot "$ROOTDIR" "$WORK/baseline.json"
 
 # --- 3. put bthidhub and the pinned BlueZ fork in place --------------------
-log "copying vendored bthidhub (web interface unlocked)"
+log "copying vendored bthidhub and applying local patches"
 BTHIDHUB_DIR="$ROOTDIR/home/pi/bthidhub"
 mkdir -p "$BTHIDHUB_DIR"
 cp -a "$ROOT/vendor/bthidhub/." "$BTHIDHUB_DIR/"
 rm -rf "$BTHIDHUB_DIR/.git" "$BTHIDHUB_DIR/__pycache__"
-(cd "$BTHIDHUB_DIR" && patch -p1 --batch -i "$HERE/patches/unlock-web.patch")
+for patch_file in "$HERE"/patches/*.patch; do
+    (cd "$BTHIDHUB_DIR" && patch -p1 --batch -i "$patch_file")
+done
 
 if [ ! -d "$BLUEZ_CACHE" ]; then
     log "fetching Dreamsorcerer/bluez $BLUEZ_COMMIT"
@@ -274,7 +276,10 @@ wifi:     access point from /boot/firmware/wpa_supplicant.conf, default open "pi
 ssid/pw:  edit /boot/firmware/wpa_supplicant.conf; uncomment psk for a password
 imager:   Imager Wi-Fi network and SSH settings ignored; Wi-Fi country kept
 country:  from Raspberry Pi Imager Localisation (default GB)
-web:      http://10.42.0.1:8080/ (no login)
+web:      http://10.42.0.1:8080/ when Wi-Fi is on (no login)
+wifi ap:  off at boot; Fn+Super+Tab toggles the access point
+pairing:  Fn+Super+Shift toggles pairing mode and blinks the power LED
+hid:      USB HID devices are captured by default
 INFO
 
 log "done"

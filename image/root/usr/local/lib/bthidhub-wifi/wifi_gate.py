@@ -1,14 +1,12 @@
 #!/usr/bin/env python3
-"""Keep the pairing Wi-Fi on only while no Bluetooth host is connected.
+"""Toggle the pairing Wi-Fi access point with the Fn+Super+Tab hotkey.
 
-bthidhub's modified BlueZ publishes org.bluez.InputHost1 on the device object
-of every connected host.  This service polls that D-Bus object manager once a
-second.  While no host is connected it runs wpa_supplicant in access point
-mode on wlan0 with /etc/wpa_supplicant/wpa_supplicant.conf, gives wlan0 the
-static address 10.42.0.1/24 and runs dnsmasq as DHCP server.  As soon as a
-host connects it stops dnsmasq and wpa_supplicant, removes the address and
-takes wlan0 and the radio down.  When the host disconnects, the access point
-comes back.
+bthidhub's local hotkey handler sends SIGUSR1 to bthidhub-wifi.service.  Each
+signal toggles the access point.  Starting it runs wpa_supplicant in access
+point mode on wlan0 with /etc/wpa_supplicant/wpa_supplicant.conf, gives wlan0
+the static address 10.42.0.1/24 and runs dnsmasq as DHCP server.  Stopping it
+stops dnsmasq and wpa_supplicant, removes the address and takes wlan0 and the
+radio down.  The access point starts off.
 """
 
 import os
@@ -23,62 +21,11 @@ PREFIX = "24"
 WPA_CONF = "/etc/wpa_supplicant/wpa_supplicant.conf"
 WPA_CTRL_DIR = "/run/wpa_supplicant"
 DNSMASQ_CONF = "/etc/bthidhub-wifi/dnsmasq.conf"
-HOST_INTERFACE = "org.bluez.InputHost1"
-DEVICE_INTERFACE = "org.bluez.Device1"
-POLL_SECONDS = 1.0
-
-try:
-    from dasbus.typing import unwrap_variant
-except ImportError:  # the host tests import this module without dasbus
-    def unwrap_variant(value):
-        return value
+POLL_SECONDS = 0.2
 
 
 def log(message):
     print("bthidhub-wifi: %s" % message, flush=True)
-
-
-def _unwrap(value):
-    """Unpack a dasbus variant, but also accept plain Python values."""
-    try:
-        return unwrap_variant(value)
-    except Exception:
-        return value
-
-
-def host_connected(objects):
-    """Return True when a BlueZ device has a connected InputHost1 interface."""
-    for _path, interfaces in objects.items():
-        if HOST_INTERFACE not in interfaces:
-            continue
-        properties = interfaces.get(DEVICE_INTERFACE) or {}
-        if _unwrap(properties.get("Connected", True)):
-            return True
-    return False
-
-
-def new_system_bus():
-    from dasbus.connection import SystemMessageBus
-    return SystemMessageBus()
-
-
-class BluezHosts:
-    """Read host connections from org.bluez over the system bus."""
-
-    def __init__(self):
-        self.bus = None
-
-    def connected(self):
-        try:
-            if self.bus is None:
-                self.bus = new_system_bus()
-            manager = self.bus.get_proxy(
-                "org.bluez", "/", "org.freedesktop.DBus.ObjectManager")
-            return host_connected(manager.GetManagedObjects())
-        except Exception:
-            # D-Bus or bluetoothd is not running (yet): no connected host.
-            self.bus = None
-            return False
 
 
 def run(args):
@@ -126,7 +73,7 @@ class AccessPoint:
     def start(self):
         if self.up:
             return
-        log("no host connected: starting access point on %s" % INTERFACE)
+        log("starting access point on %s" % INTERFACE)
         try:
             if not self._start_wpa():
                 log("wpa_supplicant failed to start")
@@ -175,36 +122,49 @@ class AccessPoint:
         return True
 
 
+class Gate:
+    """Turn SIGUSR1 toggle requests into access point start/stop actions."""
+
+    def __init__(self, ap):
+        self.ap = ap
+        self.toggle_requests = 0
+
+    def request_toggle(self):
+        self.toggle_requests += 1
+
+    def step(self):
+        if self.toggle_requests > 0:
+            self.toggle_requests -= 1
+            if self.ap.up:
+                self.ap.stop()
+            else:
+                self.ap.start()
+            return
+        if self.ap.up:
+            self.ap.check()
+
+
 def main():
     stopping = False
 
-    def handle_signal(signum, frame):
+    def handle_stop(signum, frame):
         nonlocal stopping
         stopping = True
 
-    signal.signal(signal.SIGTERM, handle_signal)
-    signal.signal(signal.SIGINT, handle_signal)
+    gate = Gate(AccessPoint())
 
-    watcher = BluezHosts()
-    ap = AccessPoint()
-    last = None
+    def handle_toggle(signum, frame):
+        gate.request_toggle()
+
+    signal.signal(signal.SIGTERM, handle_stop)
+    signal.signal(signal.SIGINT, handle_stop)
+    signal.signal(signal.SIGUSR1, handle_toggle)
     try:
         while not stopping:
-            connected = watcher.connected()
-            if connected != last:
-                log("Bluetooth host %s"
-                    % ("connected" if connected else "not connected"))
-                last = connected
-            if connected:
-                if ap.up or ap.wpa is not None or ap.dnsmasq is not None:
-                    ap.stop()
-            elif not ap.up:
-                ap.start()
-            else:
-                ap.check()
+            gate.step()
             time.sleep(POLL_SECONDS)
     finally:
-        ap.stop()
+        gate.ap.stop()
 
 
 if __name__ == "__main__":

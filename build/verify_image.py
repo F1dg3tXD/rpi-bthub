@@ -2,11 +2,13 @@
 """Check a finished bthidhub image without mounting it.
 
 Verifies the partition table, the boot-partition wpa_supplicant.conf, a clean
-root filesystem, the installed bthidhub tree (only web.py unlocked), the
-modified BlueZ daemon, all services, Wi-Fi gating configuration and account
-settings, Raspberry Pi Imager customisation support (including the network/SSH
-shim and FAT initramfs fixup), and that no old rpi400-btkbd files remain.
+root filesystem, the installed bthidhub tree with its local patches (web
+unlock, default HID capture, hotkeys and pairing mode), the modified BlueZ
+daemon, all services, Wi-Fi configuration and account settings, Raspberry Pi
+Imager customisation support (including the network/SSH shim and FAT initramfs
+fixup), and that no old rpi400-btkbd files remain.
 """
+
 
 import argparse
 import gzip
@@ -292,21 +294,22 @@ def main():
                                             else ": " + ", ".join(problems[:3])))
 
         # --- installed bthidhub tree ---------------------------------------
-        patched = os.path.join(work, "bthidhub", "web.py")
-        os.makedirs(os.path.dirname(patched), exist_ok=True)
-        with open(os.path.join(vendor, "web.py"), "rb") as handle:
-            original = handle.read()
-        patch_path = os.path.join(here, "patches", "unlock-web.patch")
-        with open(patch_path, "rb") as handle:
-            patch_data = handle.read()
-        with open(patched, "wb") as handle:
-            handle.write(original)
-        apply = subprocess.run(["patch", "-p1", "-i", patch_path],
-                               cwd=os.path.dirname(patched),
-                               capture_output=True, text=True)
-        if apply.returncode != 0:
-            raise SystemExit("could not apply unlock patch: " + apply.stderr)
-        expected_web = open(patched, "rb").read()
+        patched_tree = os.path.join(work, "bthidhub")
+        shutil.copytree(vendor, patched_tree,
+                        ignore=shutil.ignore_patterns("__pycache__", ".git"))
+        patch_dir = os.path.join(here, "patches")
+        patch_files = sorted(name for name in os.listdir(patch_dir)
+                             if name.endswith(".patch"))
+        for patch_name in patch_files:
+            apply = subprocess.run(
+                ["patch", "-p1", "--batch", "-i",
+                 os.path.join(patch_dir, patch_name)],
+                cwd=patched_tree, capture_output=True, text=True)
+            if apply.returncode != 0:
+                raise SystemExit("could not apply %s: %s"
+                                 % (patch_name, apply.stdout + apply.stderr))
+        expected_web = open(os.path.join(patched_tree, "web.py"),
+                            "rb").read()
         image_web = debugfs_cat(rootfs, "/home/pi/bthidhub/web.py")
         check("bthidhub web interface is unlocked",
               image_web == expected_web and b"return PI_USER" in image_web
@@ -314,25 +317,69 @@ def main():
               and b"class PiIdentityPolicy(SessionIdentityPolicy):"
                   in image_web
               and b"policy = PiIdentityPolicy()" in image_web)
+        expected_hid = open(os.path.join(patched_tree, "hid_devices.py"),
+                            "rb").read()
+        expected_adapter = open(os.path.join(patched_tree, "adapter.py"),
+                                "rb").read()
+        expected_agent = open(os.path.join(patched_tree, "agent.py"),
+                              "rb").read()
+        expected_remapper = open(os.path.join(patched_tree, "remapper.py"),
+                                 "rb").read()
+        expected_compat = open(
+            os.path.join(patched_tree, "compatibility_device.py"),
+            "rb").read()
+        image_hid = debugfs_cat(rootfs, "/home/pi/bthidhub/hid_devices.py")
+        image_adapter = debugfs_cat(rootfs, "/home/pi/bthidhub/adapter.py")
+        image_agent = debugfs_cat(rootfs, "/home/pi/bthidhub/agent.py")
+        image_remapper = debugfs_cat(rootfs, "/home/pi/bthidhub/remapper.py")
+        image_compat = debugfs_cat(
+            rootfs, "/home/pi/bthidhub/compatibility_device.py")
+        image_controls = debugfs_cat(
+            rootfs, "/home/pi/bthidhub/local_controls.py")
+        check("bthidhub captures HID devices by default",
+              image_hid == expected_hid
+              and b"__is_configured_capturing_device" in image_hid
+              and b'config.get(CAPTURE_ELEMENT, True)' in image_hid)
+        check("bthidhub local hotkeys and pairing mode installed",
+              image_controls == open(
+                  os.path.join(patched_tree, "local_controls.py"),
+                  "rb").read()
+              and b"class KeyboardReportGate" in image_controls
+              and b"class HotkeyDetector" in image_controls
+              and b"KEY_LEFTMETA = 125" in image_controls
+              and b"class PowerLed" in image_controls
+              and b"def toggle_wifi" in image_controls
+              and image_hid == expected_hid
+              and b"__start_hotkeys" in image_hid
+              and b"local_controls.handle_key(" in image_hid
+              and image_compat == expected_compat
+              and b"local_controls.handle_key(" in image_compat
+              and image_adapter == expected_adapter
+              and b"auto_confirm_pairing" in image_adapter
+              and b"def start_discoverable(self, auto_confirm: bool = False)"
+                  in image_adapter
+              and image_agent == expected_agent
+              and b"set_auto_confirm" in image_agent
+              and image_remapper == expected_remapper
+              and b"LocalControls(adapter, loop)" in image_remapper)
         missing = []
         changed = []
-        for current, dirs, files in os.walk(vendor):
+        for current, dirs, files in os.walk(patched_tree):
             dirs[:] = sorted(d for d in dirs if d not in
                              ("__pycache__", ".git"))
             for name in sorted(files):
                 if name.endswith(".pyc") or name == ".gitignore":
                     continue
                 host = os.path.join(current, name)
-                relative = os.path.relpath(host, vendor).replace(os.sep, "/")
+                relative = os.path.relpath(host, patched_tree).replace(
+                    os.sep, "/")
                 target = "/home/pi/bthidhub/" + relative
-                if relative == "web.py":
-                    continue
                 if not debugfs_exists(rootfs, target):
                     missing.append(relative)
                 elif hashlib.sha256(debugfs_cat(rootfs, target)).hexdigest() \
                         != sha256_file(host):
                     changed.append(relative)
-        check("bthidhub tree matches vendored source except web.py",
+        check("bthidhub tree matches vendored source plus local patches",
               not missing and not changed,
               "missing %s changed %s" % (missing[:2], changed[:2]))
         check("bthidhub files owned by pi",
@@ -432,7 +479,16 @@ def main():
                            if line.startswith("After=")]
         check("wifi gate service does not wait for Bluetooth",
               wifi_gate_after == ["After=local-fs.target"]
-              and "Restart=always" in wifi_gate_unit)
+              and "Restart=always" in wifi_gate_unit
+              and "Fn+Super+Tab" in wifi_gate_unit)
+        wifi_gate = debugfs_cat(
+            rootfs, "/usr/local/lib/bthidhub-wifi/wifi_gate.py").decode(
+                "utf-8", "replace")
+        check("wifi gate is toggled by SIGUSR1, not Bluetooth hosts",
+              "SIGUSR1" in wifi_gate
+              and "gate.request_toggle()" in wifi_gate
+              and "InputHost1" not in wifi_gate
+              and "Bluetooth" not in wifi_gate)
         wpa = "/etc/wpa_supplicant/wpa_supplicant.conf"
         check("wpa_supplicant.conf mode", debugfs_mode(rootfs, wpa) == "0600")
         wpa_text = debugfs_cat(rootfs, wpa).decode("utf-8", "replace")

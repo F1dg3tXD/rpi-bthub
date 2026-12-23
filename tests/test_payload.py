@@ -63,6 +63,7 @@ class ConfigFilesTests(unittest.TestCase):
         self.assertIn(
             "ExecStart=/usr/bin/python3 /usr/local/lib/bthidhub-wifi/wifi_gate.py",
             text)
+        self.assertIn("Fn+Super+Tab", text)
         self.assertIn("After=local-fs.target\n", text)
         self.assertNotIn("bluetooth.service", text)
         self.assertNotIn("After=multi-user.target", text)
@@ -419,6 +420,7 @@ class BuildScriptTests(unittest.TestCase):
             "patch_boot.py",
             "make_imager_manifest.py",
             "verify_image.py",
+            'for patch_file in "$HERE"/patches/*.patch; do',
         ):
             self.assertIn(expected, text)
 
