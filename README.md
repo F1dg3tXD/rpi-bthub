@@ -2,95 +2,97 @@
 
 This project builds an SD card image for a Raspberry Pi 400 (or another
 Raspberry Pi) with [Dreamsorcerer/bthidhub](https://github.com/Dreamsorcerer/bthidhub)
-installed on **Raspberry Pi OS Lite (32-bit, Bookworm)**. The image follows
-bthidhub's own README install steps, adapted so that everything is done at
-image build time instead of over SSH.
+installed on **Raspberry Pi OS Lite (32-bit, Bookworm)**. bthidhub turns a
+Raspberry Pi into a Bluetooth HID hub: it forwards input devices to paired
+host computers.
 
-bthidhub turns a Raspberry Pi into a Bluetooth HID hub: it forwards input
-devices to paired host computers. The upstream project has a web control
-panel on port 8080 with a login form. This image applies local patches to
-bthidhub at build time:
+## Install and get started
 
-* The web interface is not locked (upstream's optional `mypyc` compilation
-  step is skipped), so it opens without a login session.
-* Plugged-in USB HID devices are captured and forwarded to the connected host
-  by default. Their **Capture** setting starts enabled in the web interface;
-  an explicit `capture: false` setting in the configuration is still
-  respected.
-* **`Fn+Super+Tab`** toggles the `pi400kb` Wi-Fi access point on and off.
-* **`Fn+Super+Shift`** toggles Bluetooth pairing mode without the web
-  interface and blinks the power LED while pairing mode is active. Pairing
-  requests are accepted automatically during pairing mode.
+### 1. Write the SD card with Raspberry Pi Imager
 
-The Pi publishes an **open** access point (`pi400kb`) with its own
-`wpa_supplicant` and `wpa_supplicant.conf`. The access point starts **off** at
-boot; press `Fn+Super+Tab` to turn it on and press it again to turn it off. It
-does not follow Bluetooth host connections. An optional AP password can be set
-in `wpa_supplicant.conf`.
+You need Raspberry Pi Imager 2.x, a microSD card and a card reader.
 
-The Raspberry Pi 400 internal keyboard does not report the Fn key to Linux.
-On a keyboard whose evdev device does not advertise `KEY_FN`, `Super+Tab` and
-`Super+Shift` act as the two shortcuts directly (that is what `Fn+Super+Tab`
-and `Fn+Super+Shift` produce on the Pi 400). On a keyboard that reports
-`KEY_FN`, hold Fn as well. On keyboards without `KEY_FN`, the hub buffers and
-swallows the shortcut reports so the connected host does not receive them.
+1. Open **Raspberry Pi Imager 2.x**.
+2. Select **App Options → Content Repository → Edit → Use custom URL**.
+3. Paste this install URL:
 
-The rest of the bthidhub runtime files are upstream at commit
-`1390d45b0a89345b7603956e18ea7bd38d0c4e92`, plus its required modified BlueZ
-fork (`Dreamsorcerer/bluez` at commit `ff0a347c5e0e340cb3fc29419b1640a58d039b6c`).
-The image also adds the Wi-Fi gate payload, skips the interactive on-device
-first-boot setup by masking `userconfig.service` and
-`systemd-firstboot.service`, masks `NetworkManager-wait-online.service` and the
-distribution `wpa_supplicant.service`, and supports configuration from
-**Raspberry Pi Imager** (user, host name, keyboard layout, timezone and Wi-Fi
-country) so no display is needed for setup. Imager's Wi-Fi network and SSH
-(Remote access) settings are ignored so they cannot replace the pairing
-access point or enable SSH. The image installs a small `VENDOR.md` note next
-to bthidhub.
+   ```text
+   https://github.com/F1dg3tXD/rpi-bthub/releases/download/rpi-bthub-latest/rpi-bthub-latest.rpi-imager-manifest
+   ```
 
-## What is in the image
+4. Select **Apply & Restart**.
+5. Choose the **bthidhub** OS entry and your board. Choose **Raspberry Pi 4**
+   for a Raspberry Pi 400.
+6. Choose the SD card and select **Write**.
+7. Optional: in **OS customisation**, set the user name and password, host
+   name, keyboard layout, timezone and Wi-Fi country. Imager's Wi-Fi network and SSH
+   (Remote access) settings are ignored on this image: it ignores both of them,
+   so set the access point in
+   `/boot/firmware/wpa_supplicant.conf` instead (see
+   [Editing the Wi-Fi configuration](#editing-the-wi-fi-configuration)). The
+   Wi-Fi country from Imager is kept.
+8. Put the card in the Pi and power it on. First boot runs automatically and
+   can reboot more than once. No display or on-device setup wizard is needed.
 
-* **Raspberry Pi OS Lite 32-bit, Bookworm** (release 2025-05-13, the last
-  Bookworm 32-bit Lite image; bthidhub's install script targets Bookworm).
-* **bthidhub** in `/home/pi/bthidhub`, installed with the same packages,
-  Python requirements, BlueZ fork, configuration files and `remapper.service`
-  as upstream's `on_pi_setup.sh`, plus the local patches in
-  `build/patches/` (unlocked web interface, default HID capture, local
-  hotkeys and pairing mode).
-  Its web interface runs on **http://10.42.0.1:8080/** and has **no login**.
-  Plugged-in USB HID devices start captured and forwarded by default.
-* **Wi-Fi access point `pi400kb`** (open by default), configured in
-  `/etc/wpa_supplicant/wpa_supplicant.conf` and in
-  `/boot/firmware/wpa_supplicant.conf` on the boot partition. Change `ssid`
-  and optionally uncomment `psk` for a password; see
-  [Editing the Wi-Fi configuration](#editing-the-wi-fi-configuration).
-* **`bthidhub-wifi.service`**, which runs `wifi_gate.py` and keeps the access
-  point **off** at boot until the **`Fn+Super+Tab`** shortcut sends `SIGUSR1`
-  to it. Each `SIGUSR1` toggles between off and on:
-  * On: `rfkill` unblocks Wi-Fi, `wlan0` goes up, `wpa_supplicant` starts in
-    access point mode, `wlan0` gets `10.42.0.1/24`, and `dnsmasq` serves DHCP
-    (`10.42.0.10`-`10.42.0.100`).
-  * Off: `dnsmasq` and `wpa_supplicant` stop, the address is removed, `wlan0`
-    goes down and `rfkill` blocks Wi-Fi.
-  * It does not watch BlueZ or host connections. If access point startup
-    fails, the gate logs the error and stays ready for the next toggle.
-* **Local hotkeys and pairing mode** in bthidhub's patched
-  `local_controls.py`:
-  * `Fn+Super+Tab` signals `bthidhub-wifi.service` with `SIGUSR1` to toggle
-    the access point.
-  * `Fn+Super+Shift` toggles pairing mode: the Bluetooth adapter becomes
-    discoverable and pairable for 120 s, pairing requests are accepted
-    automatically (no web interface or PIN prompt), and the power LED blinks
-    (250 ms on/off) while the adapter is discoverable. Press the shortcut
-    again to stop pairing mode; it also stops when a host connects or the
-    120 s timeout ends. The LED's previous trigger and brightness are
-    restored afterwards.
+The manifest URL always points to the latest release. The image supports
+Raspberry Pi 400 and other 32-bit Raspberry Pi boards.
 
-The image does not contain the earlier custom work (the `rpi400_bt` daemon,
-the `pi400kb` USB forwarder, the NetworkManager access point, the HDMI status
-screen or the old captive portal). It is bthidhub as upstream ships it.
+If you skip Imager customisation, the default login is **`pi`** with password
+**`raspberry`**, the host name is **`bthidhub`**, SSH is off, and the default
+Wi-Fi country is `GB`.
 
-## Configuring with Raspberry Pi Imager
+### 2. Turn on Wi-Fi and open the web interface
+
+1. Wait for the first boot to finish.
+2. On the Pi 400 keyboard, press **`Fn+Super+Tab`**. This turns on the Wi-Fi
+   access point **`pi400kb`** (open by default).
+3. Join **`pi400kb`** from a phone or laptop. If you set an optional password
+   in `/boot/firmware/wpa_supplicant.conf`, use that password.
+4. Open **http://10.42.0.1:8080/** in a browser. The bthidhub interface opens
+   directly; there is no login page.
+5. The access point starts **off** at boot. Press **`Fn+Super+Tab`** again to
+   turn it off. A Bluetooth host connection does not change Wi-Fi.
+
+On the Raspberry Pi 400, the Fn key is handled inside the keyboard and is not
+reported to Linux. Press `Fn+Super+Tab` and `Fn+Super+Shift` as written on the
+keyboard. On a keyboard that reports Fn, hold Fn as well. Keyboards without a
+reported Fn use `Super+Tab` and `Super+Shift` directly.
+
+### 3. Pair a host and forward USB devices
+
+1. Press **`Fn+Super+Shift`** to enter pairing mode. The power LED blinks while
+   pairing mode is on. Pairing requests are accepted automatically for up to
+   120 seconds. Press `Fn+Super+Shift` again to cancel, or use the **Bluetooth
+   devices** tab in the web interface.
+2. Pair and connect the Pi from your host computer's Bluetooth settings.
+   Pairing mode stops when a host connects.
+3. Plug a USB keyboard or mouse into the Pi. Plugged-in USB HID devices are
+   captured and forwarded by default, including the Pi 400's built-in keyboard
+   and mouse. To stop forwarding a device, clear **Capture** in the **HID
+   devices** tab of the web interface.
+4. Use the web interface for Bluetooth devices, capture settings and filters,
+   as upstream bthidhub's README describes.
+
+### Other ways to install
+
+For **Raspberry Pi Imager 1.x** (**Use custom**) or another image writer,
+download the image directly:
+
+```text
+https://github.com/F1dg3tXD/rpi-bthub/releases/download/rpi-bthub-latest/rpi-bthub-latest.img.xz
+```
+
+Its checksum is at:
+
+```text
+https://github.com/F1dg3tXD/rpi-bthub/releases/download/rpi-bthub-latest/rpi-bthub-latest.img.xz.sha256
+```
+
+Imager 2.x needs the manifest URL above for OS customisation.
+
+## Technical configuration
+
+### Raspberry Pi Imager customisation
 
 The image can be configured in Raspberry Pi Imager's **OS customisation**
 wizard before flashing, so the Pi does not need a display or keyboard for a
@@ -109,46 +111,31 @@ NetworkManager Wi-Fi connection and does not enable SSH. `wlan0` stays the
 pairing access point, which is configured in
 `/boot/firmware/wpa_supplicant.conf` on the boot partition (see
 [Editing the Wi-Fi configuration](#editing-the-wi-fi-configuration)). SSH
-stays off unless you enable it on the device. The Wi-Fi country from Imager
-is kept: Imager writes `cfg80211.ieee80211_regdom=XX` to the boot command
-line, and `wifi_config.py` puts that country into the effective
-`/etc/wpa_supplicant/wpa_supplicant.conf` copy on boot (the boot-partition
-file itself is not changed).
+stays off unless you enable it on the device. To enable SSH, create an empty
+file named `ssh` on the boot partition.
 
-**Imager 1.x:** choose **Use custom** and select
-`rpi400-btkbd-<date>.img.xz`; Imager detects the Bookworm `systemd` format and
-shows the OS customisation tab directly.
+If you set a user in Imager, log in over SSH at `10.42.0.1` as that user while
+the `pi400kb` access point is up. The bthidhub web interface itself remains
+without login.
+
+The Wi-Fi country from Imager is kept: Imager writes
+`cfg80211.ieee80211_regdom=XX` to the boot command line, and `wifi_config.py`
+puts that country into the effective `/etc/wpa_supplicant/wpa_supplicant.conf`
+copy on boot (the boot-partition file itself is not changed). The same script
+removes any client Wi-Fi profile that Imager may have written
+(`preconfigured.nmconnection`).
+
+**Imager 1.x:** choose **Use custom** and select a downloaded
+`rpi-bthub-latest.img.xz` (or `rpi400-btkbd-<date>.img.xz` for a local build);
+Imager detects the Bookworm `systemd` format and shows the OS customisation
+tab directly.
 
 **Imager 2.x:** a custom image needs a manifest before Imager offers OS
 customisation (otherwise it writes the image without applying the wizard).
-Use the hosted manifest published by the GitHub Actions release workflow (see
-[Hosted image and manifest](#hosted-image-and-manifest-github-actions)). In
-Imager select **App Options → Content Repository → Edit → Use custom URL**,
-paste
-
-```
-https://github.com/<owner>/<repo>/releases/download/rpi-bthub-latest/rpi-bthub-latest.rpi-imager-manifest
-```
-
-and choose **Apply & Restart**. Replace `<owner>/<repo>` with the GitHub
-repository that ran the workflow. Then choose the **bthidhub** OS entry and a
-Raspberry Pi 4 (which covers the Pi 400). The hosted manifest points directly
-at the release image and icon, so Imager downloads the image and icon and
-verifies the image size and SHA-256 before writing.
-
-For a local image built on this machine, the build also writes
-`build/out/rpi400-btkbd-<date>.rpi-imager-manifest` next to the image (or
-`rpi-bthub-latest.rpi-imager-manifest` when `IMAGE_NAME=rpi-bthub-latest`).
-Open that manifest directly (double-click it or pass it to `rpi-imager`), or
-select it under **Use custom file**. The local manifest uses `file://` URIs,
-so if you move the image or manifest, regenerate it:
-
-```sh
-python3 build/make_imager_manifest.py --image /path/to/rpi400-btkbd-<date>.img.xz
-```
-
-This writes the `.rpi-imager-manifest` and copies `rpi400-btkbd-icon.png` into
-the image's directory.
+Use the hosted manifest URL at the top of this file, or a local manifest from
+a build (see [Building the image](#building-the-image)). Imager downloads the
+image and icon from the manifest and verifies the image size and SHA-256
+before writing.
 
 **Boot layout note (`systemd` format):** this Bookworm image uses the
 `/boot/firmware` boot mount, not `/boot`. The manifest still declares
@@ -164,90 +151,47 @@ do not advertise `systemd` without adding equivalent handling (or switching
 the image and manifest to Cloud-init / `rpi-preseed`).
 
 After flashing, the first boot runs the non-interactive firstboot and Imager
-steps (it can reboot more than once) and then boots normally. If you skip
-Imager customisation, the image falls back to **`pi` / `raspberry`**, host
-name **`bthidhub`**, SSH **off**, the default keyboard layout/timezone from
-the base image, and `country=GB`.
+steps (it can reboot more than once) and then boots normally.
 
-### Hosted image and manifest (GitHub Actions)
+### Local hotkeys and pairing mode
 
-The workflow in `.github/workflows/rpi-bthub-latest.yml` builds the image and
-publishes it with the manifest on GitHub Releases. It runs on every push to
-`main` and can be started manually with **Actions → Build rpi-bthub-latest →
-Run workflow**.
+The patched `local_controls.py` in bthidhub handles two shortcuts:
 
-It does the following:
+* **`Fn+Super+Tab`** signals `bthidhub-wifi.service` with `SIGUSR1` to toggle
+  the access point.
+* **`Fn+Super+Shift`** toggles pairing mode: the Bluetooth adapter becomes
+  discoverable and pairable for 120 s, pairing requests are accepted
+  automatically (no web interface or PIN prompt), and the power LED blinks
+  (250 ms on/off) while the adapter is discoverable. Press the shortcut again
+  to stop pairing mode; it also stops when a host connects or the 120 s timeout
+  ends. The LED's previous trigger and brightness are restored afterwards.
 
-1. Runs `make check` on the GitHub runner.
-2. Builds the image with `IMAGE_NAME=rpi-bthub-latest` (the normal local build
-   output is `rpi400-btkbd-<date>`; the workflow overrides that name).
-3. Re-writes `rpi-bthub-latest.rpi-imager-manifest` with absolute URLs for the
-   release assets
-   `https://github.com/<owner>/<repo>/releases/download/rpi-bthub-latest/rpi-bthub-latest.img.xz`
-   and
-   `https://github.com/<owner>/<repo>/releases/download/rpi-bthub-latest/rpi400-btkbd-icon.png`.
-   It then checks the manifest hashes against the newly built local image.
-4. Creates or updates the rolling GitHub release tagged
-   **`rpi-bthub-latest`** and uploads the image, checksum, remote manifest,
-   icon and `BUILD-INFO.txt` (older assets with the same names are replaced).
+The Raspberry Pi 400 internal keyboard does not report the Fn key to Linux.
+On a keyboard whose evdev device does not advertise `KEY_FN`, `Super+Tab` and
+`Super+Shift` act as the two shortcuts directly (that is what `Fn+Super+Tab`
+and `Fn+Super+Shift` produce on the Pi 400). On a keyboard that reports
+`KEY_FN`, hold Fn as well. On keyboards without `KEY_FN`, the hub buffers and
+swallows the shortcut reports so the connected host does not receive them.
+Hotkeys use the captured keyboard (the Pi 400 internal keyboard, or a USB
+keyboard that bthidhub captures). If `/sys/class/leds` has no `PWR` or `ACT`
+LED, pairing mode still works but the LED cannot blink.
 
-The workflow uses `permissions: contents: write` for `GITHUB_TOKEN`; enable
-GitHub Actions for the repository, and allow workflow write permission if your
-repository or organization policy restricts it. It also prints the manifest
-URL in the workflow summary.
+### Wi-Fi access point and `bthidhub-wifi.service`
 
-To publish from this local repository, create an empty GitHub repository and
-push `main`:
+`bthidhub-wifi.service` does not wait for Bluetooth and does not watch BlueZ
+or host connections. It starts `wifi_gate.py`, which keeps the access point
+off at boot until it receives `SIGUSR1`. Each `SIGUSR1` toggles between off
+and on:
 
-```sh
-git remote add origin https://github.com/<owner>/<repo>.git
-git push -u origin main
-```
+* On: `rfkill` unblocks Wi-Fi, `wlan0` goes up, `wpa_supplicant` starts in
+  access point mode, `wlan0` gets `10.42.0.1/24`, and `dnsmasq` serves DHCP
+  (`10.42.0.10`-`10.42.0.100`).
+* Off: `dnsmasq` and `wpa_supplicant` stop, the address is removed, `wlan0`
+  goes down and `rfkill` blocks Wi-Fi.
 
-After the workflow finishes, load the manifest in Imager 2.x with **App
-Options → Content Repository → Edit → Use custom URL** and paste:
-
-```
-https://github.com/<owner>/<repo>/releases/download/rpi-bthub-latest/rpi-bthub-latest.rpi-imager-manifest
-```
-
-The workflow generates the manifest for the repository that runs it, so there
-is no repository URL hard-coded. The image, checksum, icon and manifest are
-available at the stable `rpi-bthub-latest` release URLs.
-
-## Using the image
-
-1. Flash `build/out/rpi400-btkbd-<date>.img.xz` to an SD card with Raspberry
-   Pi Imager (see above; use the companion manifest with Imager 2.x) or
-   `dd`, and boot the Pi. First boot is non-interactive and reboots itself; no
-   display or on-device setup is needed.
-2. The access point is **off** at boot. Press **`Fn+Super+Tab`** to turn on
-   the Wi-Fi network **`pi400kb`** (open by default), then join it from a
-   phone or laptop. If you set a password in
-   `/boot/firmware/wpa_supplicant.conf`, use that password. Press
-   `Fn+Super+Tab` again to turn the access point off.
-3. Open **http://10.42.0.1:8080/** in a browser. The bthidhub interface opens
-   directly; there is no login page.
-4. Use the bthidhub interface as its README describes:
-   * **Bluetooth devices** tab: make the Pi discoverable and pair the host
-     (laptop, phone, another PC) and/or any Bluetooth input devices. You can
-     also press **`Fn+Super+Shift`** to enter pairing mode without a browser:
-     the power LED blinks while pairing mode is active, and pairing requests
-     are accepted automatically for up to 120 s.
-   * **HID devices** tab: plugged-in USB HID devices are already captured and
-     forwarded by default (including the Pi 400's built-in keyboard and
-     mouse). Clear **Capture** if you want to stop forwarding a device.
-5. A Bluetooth host connection does not change Wi-Fi. Press **`Fn+Super+Tab`**
-   at any time to turn the `pi400kb` access point on or off. The pairing mode
-   shortcut still works while a host is connected; it stops automatically when
-   a new host connects.
-
-If you do not use Imager customisation, the default login is **`pi`** with
-password **`raspberry`** (the hash from upstream's `install/userconf`), and
-SSH is off. Imager's SSH (Remote access) setting is ignored; to enable SSH,
-create an empty file named `ssh` on the boot partition. If you set a user in
-Imager, log in over SSH at `10.42.0.1` as that user while the `pi400kb`
-access point is up. The bthidhub web interface itself remains without login.
+If access point startup fails, the gate logs the error and stays ready for
+the next toggle. The hotkey uses `systemctl kill --signal=SIGUSR1`; if the
+service has not started yet, that signal fails harmlessly.
 
 ### Editing the Wi-Fi configuration
 
@@ -257,10 +201,7 @@ on any computer (it is also present as
 boot `bthidhub-wifi-config.service` runs
 `/usr/local/lib/bthidhub-wifi/wifi_config.py`, which copies the boot-partition
 file over the `/etc` copy, so the boot-partition file is the one that takes
-effect. If a Wi-Fi country was selected in Raspberry Pi Imager, that country
-replaces the `country=` line in the `/etc` copy; otherwise the `country=` line
-in the boot file is used. The same script removes any client Wi-Fi profile
-that Imager may have written (`preconfigured.nmconnection`).
+effect.
 
 The shipped file creates the open access point, with an optional password
 line commented out:
@@ -311,6 +252,36 @@ journalctl -u remapper -u bthidhub-wifi -b
 cat /etc/bluetooth/main.conf
 ```
 
+## What is in the image
+
+* **Raspberry Pi OS Lite 32-bit, Bookworm** (release 2025-05-13, the last
+  Bookworm 32-bit Lite image; bthidhub's install script targets Bookworm).
+* **bthidhub** in `/home/pi/bthidhub`, installed with the same packages,
+  Python requirements, BlueZ fork, configuration files and `remapper.service`
+  as upstream's `on_pi_setup.sh`, plus local patches in `build/patches/`
+  (unlocked web interface, default HID capture, local hotkeys and pairing
+  mode). Its web interface runs on **http://10.42.0.1:8080/** and has **no
+  login**. Plugged-in USB HID devices start captured and forwarded by default;
+  an explicit `capture: false` setting in the configuration is still respected.
+* **Wi-Fi access point `pi400kb`** (open by default), configured in
+  `/etc/wpa_supplicant/wpa_supplicant.conf` and in
+  `/boot/firmware/wpa_supplicant.conf` on the boot partition.
+* **`bthidhub-wifi.service`**, which runs `wifi_gate.py` and keeps the access
+  point **off** at boot until the `Fn+Super+Tab` shortcut sends `SIGUSR1` to
+  it.
+* **Local hotkeys and pairing mode** in bthidhub's patched
+  `local_controls.py`: `Fn+Super+Tab` toggles the access point and
+  `Fn+Super+Shift` toggles pairing mode with a blinking power LED.
+
+The rest of the bthidhub runtime files are upstream at commit
+`1390d45b0a89345b7603956e18ea7bd38d0c4e92`, plus its required modified BlueZ
+fork (`Dreamsorcerer/bluez` at commit `ff0a347c5e0e340cb3fc29419b1640a58d039b6c`).
+The image installs a small `VENDOR.md` note next to bthidhub.
+
+The image does not contain the earlier custom work (the `rpi400_bt` daemon,
+the `pi400kb` USB forwarder, the NetworkManager access point, the HDMI status
+screen or the old captive portal). It is bthidhub as upstream ships it.
+
 ## Building the image
 
 Only a normal Linux host is needed; no root, loop device or container is used.
@@ -359,7 +330,8 @@ Set `IMAGE_NAME` to override the local output prefix, for example
    `bthidhub-wifi-config.service`, NetworkManager drop-in, `wifi_gate.py`,
    `wifi_config.py`, the `bthidhub-remapper` launcher and the Imager
    customisation shim (`imager_custom`); masks the interactive first-boot
-   units, `NetworkManager-wait-online.service` and `wpa_supplicant.service`;
+   units (`userconfig.service` and `systemd-firstboot.service`),
+   `NetworkManager-wait-online.service` and `wpa_supplicant.service`;
    sets the `pi` password from upstream's `install/userconf`.
    `remapper.service` uses the launcher so bthidhub still starts if Imager
    renames `pi` and moves `/home/pi`.
@@ -389,7 +361,19 @@ When `IMAGE_NAME=rpi-bthub-latest`, the image, checksum and manifest are named
 release assets and replaces the local manifest with the hosted manifest whose
 image and icon URLs point at that release.
 
-Flash it like any Raspberry Pi OS image:
+For a local image, open `build/out/rpi400-btkbd-<date>.rpi-imager-manifest`
+directly (double-click it or pass it to `rpi-imager`), or select it under
+**Use custom file**. The local manifest uses `file://` URIs, so if you move
+the image or manifest, regenerate it:
+
+```sh
+python3 build/make_imager_manifest.py --image /path/to/rpi400-btkbd-<date>.img.xz
+```
+
+This writes the `.rpi-imager-manifest` and copies `rpi400-btkbd-icon.png` into
+the image's directory.
+
+Flash a local image like any Raspberry Pi OS image:
 
 ```sh
 xz -dc build/out/rpi400-btkbd-*.img.xz | dd of=/dev/sdX bs=4M conv=fsync
@@ -397,6 +381,51 @@ xz -dc build/out/rpi400-btkbd-*.img.xz | dd of=/dev/sdX bs=4M conv=fsync
 
 or use Raspberry Pi Imager with the OS customisation described above.
 Raspberry Pi OS expands the root filesystem to fill the card on first boot.
+
+### Hosted image and manifest (GitHub Actions)
+
+The workflow in `.github/workflows/rpi-bthub-latest.yml` builds the image and
+publishes it with the manifest on GitHub Releases. It runs on every push to
+`main` and can be started manually with **Actions → Build rpi-bthub-latest →
+Run workflow**.
+
+It does the following:
+
+1. Runs `make check` on the GitHub runner.
+2. Builds the image with `IMAGE_NAME=rpi-bthub-latest` (the normal local build
+   output is `rpi400-btkbd-<date>`; the workflow overrides that name).
+3. Re-writes `rpi-bthub-latest.rpi-imager-manifest` with absolute URLs for the
+   release assets:
+   `https://github.com/<owner>/<repo>/releases/download/rpi-bthub-latest/rpi-bthub-latest.img.xz`
+   and
+   `https://github.com/<owner>/<repo>/releases/download/rpi-bthub-latest/rpi400-btkbd-icon.png`.
+   It then checks the manifest hashes against the newly built local image.
+4. Creates or updates the rolling GitHub release tagged
+   **`rpi-bthub-latest`** and uploads the image, checksum, remote manifest,
+   icon and `BUILD-INFO.txt` (older assets with the same names are replaced).
+
+The workflow uses `permissions: contents: write` for `GITHUB_TOKEN`; enable
+GitHub Actions for the repository, and allow workflow write permission if your
+repository or organization policy restricts it. It also prints the manifest
+URL in the workflow summary.
+
+For this repository, the install URL at the top of this file is the published
+manifest. The workflow generates the manifest for the repository that runs it,
+so a fork publishes its own URL under its own GitHub owner and repository
+name.
+
+To publish from a local repository, create an empty GitHub repository and
+push `main`:
+
+```sh
+git remote add origin https://github.com/<owner>/<repo>.git
+git push -u origin main
+```
+
+After the workflow finishes, load the manifest in Imager 2.x with **App
+Options → Content Repository → Edit → Use custom URL** and paste the install
+URL from the top of this file. The image, checksum, icon and manifest are
+available at the stable `rpi-bthub-latest` release URLs.
 
 ## Tests
 
@@ -485,9 +514,7 @@ launcher, account, host name, build marker and that none of the old
   ACT LED trigger writes ignore a missing LED, and it restarts if bthidhub
   exits. `bthidhub-wifi.service` starts with Wi-Fi off and does not depend on
   Bluetooth, so a delayed or failed Bluetooth service cannot affect the access
-  point. The hotkey uses `systemctl kill --signal=SIGUSR1`; if the service has
-  not started yet, that signal fails harmlessly, and the gate logs errors and
-  stays ready for the next toggle.
+  point.
 * `bluetooth.service` restarts if `bluetoothd` crashes. The Wi-Fi config
   service logs an error and keeps the existing `/etc` configuration if it
   cannot copy the boot file; the Wi-Fi gate logs access-point start errors and
@@ -513,27 +540,10 @@ launcher, account, host name, build marker and that none of the old
   Anyone in range can use the web interface while the access point is on. Do
   not leave it on in an untrusted place. Set a password in
   `/boot/firmware/wpa_supplicant.conf` to secure the access point.
-* The access point can be toggled at any time with `Fn+Super+Tab`, including
-  while a Bluetooth host is connected; a host connection does not turn it off.
-* Hotkeys use the captured keyboard (the Pi 400 internal keyboard, or a USB
-  keyboard that bthidhub captures). On the Pi 400 the Fn key is handled inside
-  the keyboard and is not visible to Linux, so `Super+Tab` and `Super+Shift`
-  work directly. Keyboards that report `KEY_FN` must hold Fn as well. The
-  shortcut reports are swallowed only on keyboards that do not report
-  `KEY_FN`; if `/sys/class/leds` has no `PWR` or `ACT` LED, pairing mode still
-  works but the LED cannot blink.
-* Pairing mode lasts up to 120 s and accepts pairing requests automatically
-  while it is active. Press `Fn+Super+Shift` again to cancel it, or let a host
-  connection or the timeout stop it and restore the LED state.
 * The image is 32-bit Bookworm because bthidhub's install script is written for
   Bookworm. The default `country=GB` and channel 1 are only defaults; change
   them in `wpa_supplicant.conf` if needed, or set the Wi-Fi country in
   Raspberry Pi Imager.
-* Raspberry Pi Imager's Wi-Fi SSID/password and SSH (Remote access) settings
-  are ignored on this image: `wlan0` is reserved for the pairing access point
-  and SSH stays off by default. Only the Imager Wi-Fi country is applied. Set
-  the access point SSID and optional password in
-  `/boot/firmware/wpa_supplicant.conf`.
 * The Imager customisation step relies on the Raspberry Pi OS firstboot files
   and the FAT initramfs `imager_fixup` hook that are already in the pinned
   base image; `build/verify_image.py` checks those files and the cmdline hook
