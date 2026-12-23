@@ -1,14 +1,17 @@
 [Unit]
 Description=Remapper
-After=multi-user.target
+# This unit is wanted by multi-user.target.  Do not order it after that
+# target: the ordering cycle can stop the boot.
+After=local-fs.target
 
 [Service]
 Type=simple
 ExecStart=/usr/local/bin/bthidhub-remapper
-ExecStartPost=/usr/bin/bash -c 'echo none > /sys/class/leds/ACT/trigger'
-ExecStopPost=/usr/bin/bash -c 'echo heartbeat > /sys/class/leds/ACT/trigger'
+ExecStartPost=-/usr/bin/bash -c 'if [ -e /sys/class/leds/ACT/trigger ]; then echo none > /sys/class/leds/ACT/trigger; fi'
+ExecStopPost=-/usr/bin/bash -c 'if [ -e /sys/class/leds/ACT/trigger ]; then echo heartbeat > /sys/class/leds/ACT/trigger; fi'
 WorkingDirectory=/
-Restart=on-abort
+Restart=always
+RestartSec=2
 
 [Install]
 WantedBy=multi-user.target

@@ -366,6 +366,8 @@ def main():
               and "\nNotifyAccess=main" in service)
         check("bluetooth.service lockdown relaxed",
               "\n#ProtectSystem=" in service and "\n#PrivateTmp=" in service)
+        check("bluetooth.service restarts after a crash",
+              "\nRestart=on-failure\nRestartSec=2\n" in service)
         remapper = debugfs_cat(rootfs,
                                "/lib/systemd/system/remapper.service").decode(
                                    "utf-8", "replace")
@@ -373,6 +375,14 @@ def main():
               "ExecStart=/usr/local/bin/bthidhub-remapper" in remapper
               and "WorkingDirectory=/" in remapper
               and "/home/pi/bthidhub" not in remapper)
+        check("remapper.service has no boot ordering cycle",
+              "After=multi-user.target" not in remapper
+              and "After=local-fs.target" in remapper)
+        check("remapper.service LED and restart steps are safe",
+              "ExecStartPost=-/usr/bin/bash" in remapper
+              and "ExecStopPost=-/usr/bin/bash" in remapper
+              and "Restart=always" in remapper
+              and "RestartSec=2" in remapper)
         check("remapper launcher present and executable",
               debugfs_mode(rootfs, "/usr/local/bin/bthidhub-remapper") == "0755")
         check("remapper.service mode", debugfs_mode(
@@ -410,7 +420,16 @@ def main():
               "ExecStart=/usr/bin/python3 /usr/local/lib/bthidhub-wifi/"
               "wifi_config.py" in wifi_config
               and "ConditionPathExists=/boot/firmware/"
-                  "wpa_supplicant.conf" in wifi_config)
+                  "wpa_supplicant.conf" in wifi_config
+              and "RemainAfterExit=yes" in wifi_config)
+        wifi_gate_unit = debugfs_cat(rootfs, "/etc/systemd/system/"
+                                            "bthidhub-wifi.service").decode(
+                                                "utf-8", "replace")
+        wifi_gate_after = [line for line in wifi_gate_unit.splitlines()
+                           if line.startswith("After=")]
+        check("wifi gate service does not wait for Bluetooth",
+              wifi_gate_after == ["After=local-fs.target"]
+              and "Restart=always" in wifi_gate_unit)
         wpa = "/etc/wpa_supplicant/wpa_supplicant.conf"
         check("wpa_supplicant.conf mode", debugfs_mode(rootfs, wpa) == "0600")
         wpa_text = debugfs_cat(rootfs, wpa).decode("utf-8", "replace")

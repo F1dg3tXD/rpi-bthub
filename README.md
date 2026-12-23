@@ -269,6 +269,7 @@ client Wi-Fi and SSH settings.
 
 ```sh
 systemctl status remapper bthidhub-wifi
+systemctl --failed
 journalctl -u remapper -u bthidhub-wifi -b
 cat /etc/bluetooth/main.conf
 ```
@@ -364,18 +365,18 @@ Raspberry Pi OS expands the root filesystem to fill the card on first boot.
 make check
 ```
 
-The host tests (78 tests) cover:
+The host tests (85 tests) cover:
 
 * the Wi-Fi gate logic: `host_connected()` on BlueZ `InputHost1` data, the
   start/stop sequence of `wpa_supplicant`, `dnsmasq`, `ip` and `rfkill`, and
   failure recovery (`tests/test_wifi_gate.py`);
 * the shipped files and units: default open `wpa_supplicant.conf` with the
   optional password example, DHCP range, NetworkManager unmanaged device,
-  service ordering, payload application in a fake root (masks, enable links,
-  `shadow`, hostname, Imager helper backup), the Imager customisation shim
-  ignoring client Wi-Fi and SSH while keeping country, the remapper launcher,
-  and that the unlock patch changes only `PiAuthorizationPolicy`
-  (`tests/test_payload.py`);
+  service ordering without boot cycles, payload application in a fake root
+  (masks, enable links, `shadow`, hostname, Imager helper backup), the Imager
+  customisation shim ignoring client Wi-Fi and SSH while keeping country, the
+  remapper launcher, and that the unlock patch changes only
+  `PiAuthorizationPolicy` (`tests/test_payload.py`);
 * Raspberry Pi Imager support: Wi-Fi country parsing/override and optional
   password security in `wifi_config.py`, local and hosted manifest
   creation/checking, URL and date validation, icon and release workflow checks
@@ -428,6 +429,15 @@ remain.
 
 ## Notes and limitations
 
+* `remapper.service` is wanted by `multi-user.target` but is not ordered after
+  it, so it cannot create a systemd ordering cycle or block boot. Its optional
+  ACT LED trigger writes ignore a missing LED, and it restarts if bthidhub
+  exits. `bthidhub-wifi.service` does not wait for Bluetooth, so a delayed or
+  failed Bluetooth service cannot hold up the pairing access point.
+* `bluetooth.service` restarts if `bluetoothd` crashes. The Wi-Fi config
+  service logs an error and keeps the existing `/etc` configuration if it
+  cannot copy the boot file; the Wi-Fi gate retries BlueZ and access-point
+  startup errors.
 * The build runs bthidhub's installer under `proot` + `qemu-arm`; it takes a
   while because the BlueZ fork is compiled under emulation. apt may upgrade
   packages that the new development packages depend on; the kernel and the

@@ -59,7 +59,9 @@ class ConfigFilesTests(unittest.TestCase):
         self.assertIn(
             "ExecStart=/usr/bin/python3 /usr/local/lib/bthidhub-wifi/wifi_gate.py",
             text)
-        self.assertIn("After=local-fs.target bluetooth.service", text)
+        self.assertIn("After=local-fs.target\n", text)
+        self.assertNotIn("bluetooth.service", text)
+        self.assertNotIn("After=multi-user.target", text)
         self.assertIn("Restart=always", text)
         self.assertIn("WantedBy=multi-user.target", text)
         self.assertTrue(os.path.isfile(payload_path(
@@ -72,6 +74,7 @@ class ConfigFilesTests(unittest.TestCase):
         self.assertIn("ConditionPathExists=/boot/firmware/wpa_supplicant.conf",
                       text)
         self.assertIn("Before=bthidhub-wifi.service", text)
+        self.assertIn("RemainAfterExit=yes", text)
         self.assertIn("ExecStart=/usr/bin/python3 /usr/local/lib/bthidhub-wifi/"
                       "wifi_config.py", text)
         self.assertTrue(os.path.isfile(payload_path(
@@ -92,8 +95,18 @@ class ConfigFilesTests(unittest.TestCase):
         text = open(path, encoding="utf-8").read()
         self.assertIn("ExecStart=/usr/local/bin/bthidhub-remapper", text)
         self.assertIn("WorkingDirectory=/", text)
-        self.assertIn("ExecStartPost=/usr/bin/bash -c 'echo none > "
-                      "/sys/class/leds/ACT/trigger'", text)
+        self.assertIn("After=local-fs.target\n", text)
+        self.assertNotIn("After=multi-user.target", text)
+        self.assertIn(
+            "ExecStartPost=-/usr/bin/bash -c 'if [ -e "
+            "/sys/class/leds/ACT/trigger ]; then echo none > "
+            "/sys/class/leds/ACT/trigger; fi'", text)
+        self.assertIn(
+            "ExecStopPost=-/usr/bin/bash -c 'if [ -e "
+            "/sys/class/leds/ACT/trigger ]; then echo heartbeat > "
+            "/sys/class/leds/ACT/trigger; fi'", text)
+        self.assertIn("Restart=always", text)
+        self.assertIn("RestartSec=2", text)
         self.assertNotIn("/home/pi", text)
 
     def test_payload_ships_no_pre_applied_imager_files(self):
@@ -305,7 +318,7 @@ class BuildScriptTests(unittest.TestCase):
             "config_replacer.py", "sdp_record_template.xml",
             "input.conf", "main.conf", "remapper.service",
             "/mnt/apt-common.sh", "BTHIDHUB_APT_PREFETCHED", "--no-download",
-            "ProtectSystem", "PrivateTmp",
+            "ProtectSystem", "PrivateTmp", "Restart=on-failure",
             "127.0.1.1", "bthidhub",
         ):
             self.assertIn(expected, text)

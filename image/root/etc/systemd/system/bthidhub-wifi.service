@@ -1,6 +1,8 @@
 [Unit]
 Description=bthidhub pairing Wi-Fi access point (only while no Bluetooth host is connected)
-After=local-fs.target bluetooth.service
+# Do not wait for the Bluetooth daemon: this service polls BlueZ itself, so
+# late or failed Bluetooth must not hold up the access point.
+After=local-fs.target
 
 [Service]
 Type=simple

@@ -6,6 +6,7 @@ ConditionPathExists=/boot/firmware/wpa_supplicant.conf
 
 [Service]
 Type=oneshot
+RemainAfterExit=yes
 ExecStart=/usr/bin/python3 /usr/local/lib/bthidhub-wifi/wifi_config.py
 
 [Install]

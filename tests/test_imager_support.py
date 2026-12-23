@@ -1,5 +1,6 @@
 import hashlib
 import importlib.util
+import io
 import json
 import lzma
 import os
@@ -9,6 +10,7 @@ import sys
 import tempfile
 import unittest
 from pathlib import Path
+from unittest import mock
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 
@@ -140,6 +142,43 @@ class WifiConfigTests(unittest.TestCase):
             self.assertNotIn("key_mgmt=NONE", text)
             self.assertEqual(stat.S_IMODE(os.stat(dest).st_mode), 0o600)
             self.assertEqual(open(boot, encoding="utf-8").read(), SECURE_CONF)
+
+    def test_apply_failed_replace_keeps_existing_config(self):
+        with tempfile.TemporaryDirectory() as temp:
+            boot = os.path.join(temp, "boot.conf")
+            dest = os.path.join(temp, "wpa_supplicant.conf")
+            with open(boot, "w", encoding="utf-8") as handle:
+                handle.write(BOOT_CONF)
+            with open(dest, "w", encoding="utf-8") as handle:
+                handle.write("old config\n")
+            with mock.patch.object(WIFI_CONFIG.os, "replace",
+                                   side_effect=OSError("disk full")):
+                with self.assertRaises(OSError):
+                    WIFI_CONFIG.apply(boot, dest,
+                                      os.path.join(temp, "cmdline"))
+            self.assertEqual(open(dest, encoding="utf-8").read(),
+                             "old config\n")
+            self.assertEqual(sorted(os.listdir(temp)),
+                             ["boot.conf", "wpa_supplicant.conf"])
+
+    def test_main_logs_and_returns_zero_on_apply_error(self):
+        with mock.patch.object(WIFI_CONFIG, "remove_imager_network_connection",
+                               return_value=False), \
+                mock.patch.object(WIFI_CONFIG, "apply",
+                                  side_effect=OSError("read-only")), \
+                mock.patch.object(WIFI_CONFIG.sys, "stderr",
+                                  new_callable=io.StringIO) as err:
+            self.assertEqual(WIFI_CONFIG.main(), 0)
+        self.assertIn("cannot apply", err.getvalue())
+
+    def test_main_logs_when_boot_file_is_missing(self):
+        with mock.patch.object(WIFI_CONFIG, "remove_imager_network_connection",
+                               return_value=False), \
+                mock.patch.object(WIFI_CONFIG, "apply", return_value=False), \
+                mock.patch.object(WIFI_CONFIG.sys, "stderr",
+                                  new_callable=io.StringIO) as err:
+            self.assertEqual(WIFI_CONFIG.main(), 0)
+        self.assertIn("not found", err.getvalue())
 
     def test_remove_imager_network_connection(self):
         with tempfile.TemporaryDirectory() as temp:

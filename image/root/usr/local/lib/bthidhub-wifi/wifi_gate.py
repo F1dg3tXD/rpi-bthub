@@ -57,20 +57,27 @@ def host_connected(objects):
     return False
 
 
+def new_system_bus():
+    from dasbus.connection import SystemMessageBus
+    return SystemMessageBus()
+
+
 class BluezHosts:
     """Read host connections from org.bluez over the system bus."""
 
     def __init__(self):
-        from dasbus.connection import SystemMessageBus
-        self.bus = SystemMessageBus()
+        self.bus = None
 
     def connected(self):
         try:
+            if self.bus is None:
+                self.bus = new_system_bus()
             manager = self.bus.get_proxy(
                 "org.bluez", "/", "org.freedesktop.DBus.ObjectManager")
             return host_connected(manager.GetManagedObjects())
         except Exception:
-            # bluetoothd is not running (yet): there is no connected host.
+            # D-Bus or bluetoothd is not running (yet): no connected host.
+            self.bus = None
             return False
 
 
@@ -120,11 +127,16 @@ class AccessPoint:
         if self.up:
             return
         log("no host connected: starting access point on %s" % INTERFACE)
-        if not self._start_wpa():
-            log("wpa_supplicant failed to start")
+        try:
+            if not self._start_wpa():
+                log("wpa_supplicant failed to start")
+                self.stop()
+                return
+            self._start_dnsmasq()
+        except OSError as exc:
+            log("cannot start access point: %s" % exc)
             self.stop()
             return
-        self._start_dnsmasq()
         self.up = True
 
     def stop(self):

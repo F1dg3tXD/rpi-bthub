@@ -77,9 +77,12 @@ cp "$ON_RPI/input.conf" /etc/bluetooth/input.conf
 cp "$ON_RPI/main.conf" /etc/bluetooth/main.conf
 sed -i 's/^ProtectSystem/#ProtectSystem/' /lib/systemd/system/bluetooth.service
 sed -i 's/^PrivateTmp/#PrivateTmp/' /lib/systemd/system/bluetooth.service
+# Let systemd restart bluetoothd after a crash instead of leaving it failed.
+sed -i 's/^#Restart=on-failure$/Restart=on-failure\nRestartSec=2/' \
+    /lib/systemd/system/bluetooth.service
 
 # The image payload replaces this with the adapted unit that starts bthidhub
-# through /usr/local/bin/bthidhub-remapper, so an Imager rename of pi works.
+# through /usr/local/bin/bthidhub-remapper and has no boot ordering cycle.
 cp "$ON_RPI/remapper.service" /lib/systemd/system/remapper.service
 chmod 644 /lib/systemd/system/remapper.service
 

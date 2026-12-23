@@ -92,6 +92,23 @@ class BluezHostsTests(unittest.TestCase):
         watcher = self.make_watcher(self.Manager(error=RuntimeError("no bluez")))
         self.assertFalse(watcher.connected())
 
+    def test_connected_connects_bus_lazily(self):
+        objects = {"/org/bluez/hci0/dev_AA": device_object(connected=True)}
+        watcher = object.__new__(GATE.BluezHosts)
+        watcher.bus = None
+        with mock.patch.object(GATE, "new_system_bus",
+                               return_value=self.Bus(self.Manager(objects))):
+            self.assertTrue(watcher.connected())
+        self.assertIsNotNone(watcher.bus)
+
+    def test_bus_creation_error_means_no_host(self):
+        watcher = object.__new__(GATE.BluezHosts)
+        watcher.bus = None
+        with mock.patch.object(GATE, "new_system_bus",
+                               side_effect=RuntimeError("no bus")):
+            self.assertFalse(watcher.connected())
+        self.assertIsNone(watcher.bus)
+
 
 class FakeProcess:
     def __init__(self, returncode=None):
@@ -194,6 +211,23 @@ class AccessPointTests(unittest.TestCase):
             ap.start()
         self.assertFalse(ap.up)
         self.assertEqual(processes, [])
+
+    def test_dnsmasq_start_error_stops_access_point(self):
+        ap, _calls, processes = self.make_ap()
+        with mock.patch.object(GATE.AccessPoint, "_start_dnsmasq",
+                               side_effect=OSError("no dnsmasq")):
+            ap.start()
+        self.assertFalse(ap.up)
+        self.assertIsNone(ap.wpa)
+        self.assertTrue(processes[0].terminated)
+
+    def test_wpa_start_error_leaves_access_point_down(self):
+        ap, _calls, _processes = self.make_ap()
+        with mock.patch.object(GATE.subprocess, "Popen",
+                               side_effect=OSError("no wpa_supplicant")):
+            ap.start()
+        self.assertFalse(ap.up)
+        self.assertIsNone(ap.wpa)
 
 
 if __name__ == "__main__":

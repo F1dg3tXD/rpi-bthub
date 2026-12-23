@@ -16,6 +16,7 @@ wlan0 is always the pairing access point.
 import os
 import re
 import sys
+import tempfile
 
 BOOT_CONF = "/boot/firmware/wpa_supplicant.conf"
 DEST_CONF = "/etc/wpa_supplicant/wpa_supplicant.conf"
@@ -176,22 +177,40 @@ def apply(boot_conf=BOOT_CONF, dest_conf=DEST_CONF, cmdline_path=CMDLINE):
     if not text.endswith("\n"):
         text += "\n"
 
-    os.makedirs(os.path.dirname(dest_conf), exist_ok=True)
-    with open(dest_conf, "w", encoding="utf-8") as handle:
-        handle.write(text)
-    os.chmod(dest_conf, 0o600)
+    directory = os.path.dirname(dest_conf) or "."
+    os.makedirs(directory, exist_ok=True)
+    temp_path = None
+    try:
+        with tempfile.NamedTemporaryFile(
+                "w", encoding="utf-8", dir=directory,
+                prefix=".wpa_supplicant.", delete=False) as handle:
+            temp_path = handle.name
+            handle.write(text)
+        os.chmod(temp_path, 0o600)
+        os.replace(temp_path, dest_conf)
+    except BaseException:
+        if temp_path is not None:
+            try:
+                os.unlink(temp_path)
+            except OSError:
+                pass
+        raise
     return True
 
 
 def main():
     try:
         remove_imager_network_connection()
-    except OSError:
-        pass
-    if not apply():
-        print("bthidhub-wifi: %s not found, keeping existing config" % BOOT_CONF,
+    except OSError as exc:
+        print("bthidhub-wifi: cannot remove Imager connection: %s" % exc,
               file=sys.stderr)
-        return 1
+    try:
+        if not apply():
+            print("bthidhub-wifi: %s not found, keeping existing config"
+                  % BOOT_CONF, file=sys.stderr)
+    except (OSError, UnicodeError) as exc:
+        print("bthidhub-wifi: cannot apply %s: %s" % (BOOT_CONF, exc),
+              file=sys.stderr)
     return 0
 
 
