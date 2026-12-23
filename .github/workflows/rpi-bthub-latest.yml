@@ -44,6 +44,7 @@ jobs:
           set -euo pipefail
           OUT=build/out
           RELEASE_BASE="https://github.com/${GITHUB_REPOSITORY}/releases/download/${RELEASE_TAG}"
+          cp -f build/rpi400-btkbd-icon.png "$OUT/$ICON_NAME"
           test -s "$OUT/$IMAGE_NAME.img.xz"
           test -s "$OUT/$ICON_NAME"
           python3 build/make_imager_manifest.py \

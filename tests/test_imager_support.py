@@ -294,6 +294,22 @@ class ImagerManifestTests(unittest.TestCase):
         self.assertIn("url is not an absolute", text)
         self.assertIn("icon is not an absolute", text)
 
+    def test_check_manifest_requires_valid_release_date(self):
+        MANIFEST.write_manifest(self.xz, self.output, uncompressed=self.image)
+        with open(self.output, encoding="utf-8") as handle:
+            data = json.load(handle)
+        del data["os_list"][0]["release_date"]
+        with open(self.output, "w", encoding="utf-8") as handle:
+            json.dump(data, handle)
+        problems = MANIFEST.check_manifest(self.output)
+        self.assertTrue(any("release_date is missing" in p for p in problems))
+
+        data["os_list"][0]["release_date"] = "2026-02-30"
+        with open(self.output, "w", encoding="utf-8") as handle:
+            json.dump(data, handle)
+        problems = MANIFEST.check_manifest(self.output)
+        self.assertTrue(any("release date" in p for p in problems))
+
     def test_cli_writes_and_checks_hosted_manifest(self):
         script = os.path.join(ROOT, "build", "make_imager_manifest.py")
         output = os.path.join(

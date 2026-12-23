@@ -261,11 +261,11 @@ def check_manifest(manifest_path, uncompressed=None, local_image=None):
             problems.append("%s init_format is not systemd" % prefix)
         if "pi4-32bit" not in entry.get("devices", []):
             problems.append("%s devices does not include pi4-32bit" % prefix)
-        for field in ("name", "description", "url", "icon"):
+        for field in ("name", "description", "url", "icon", "release_date"):
             if not isinstance(entry.get(field), str) or not entry.get(field):
                 problems.append("%s %s is missing" % (prefix, field))
         release_date = entry.get("release_date")
-        if release_date is not None:
+        if isinstance(release_date, str) and release_date:
             try:
                 validate_release_date(release_date)
             except ValueError as exc:
@@ -308,9 +308,7 @@ def check_manifest(manifest_path, uncompressed=None, local_image=None):
                     problems.append("%s extract_sha256 does not match" % prefix)
 
         icon = entry.get("icon", "")
-        if _is_http_url(icon):
-            pass
-        else:
+        if not _is_http_url(icon):
             icon_file = _file_from_uri(icon)
             if icon_file is None:
                 problems.append(

@@ -94,7 +94,8 @@ https://github.com/<owner>/<repo>/releases/download/rpi-bthub-latest/rpi-bthub-l
 and choose **Apply & Restart**. Replace `<owner>/<repo>` with the GitHub
 repository that ran the workflow. Then choose the **bthidhub** OS entry and a
 Raspberry Pi 4 (which covers the Pi 400). The hosted manifest points directly
-at the release image and icon, so Imager downloads and verifies both.
+at the release image and icon, so Imager downloads the image and icon and
+verifies the image size and SHA-256 before writing.
 
 For a local image built on this machine, the build also writes
 `build/out/rpi400-btkbd-<date>.rpi-imager-manifest` next to the image (or
@@ -324,10 +325,11 @@ Output in `build/out/`:
 | `rpi400-btkbd-icon.png` | Icon copied beside the manifest |
 | `BUILD-INFO.txt` | Base image, bthidhub and BlueZ commits, build details |
 
-When `IMAGE_NAME=rpi-bthub-latest`, the same files are named
-`rpi-bthub-latest.*`. The GitHub Action publishes them as release assets and
-replaces the local manifest with the hosted manifest whose image and icon URLs
-point at that release.
+When `IMAGE_NAME=rpi-bthub-latest`, the image, checksum and manifest are named
+`rpi-bthub-latest.*`; the icon stays `rpi400-btkbd-icon.png` and
+`BUILD-INFO.txt` keeps its name. The GitHub Action publishes these files as
+release assets and replaces the local manifest with the hosted manifest whose
+image and icon URLs point at that release.
 
 Flash it like any Raspberry Pi OS image:
 
@@ -344,7 +346,7 @@ Raspberry Pi OS expands the root filesystem to fill the card on first boot.
 make check
 ```
 
-The host tests (66 tests) cover:
+The host tests (67 tests) cover:
 
 * the Wi-Fi gate logic: `host_connected()` on BlueZ `InputHost1` data, the
   start/stop sequence of `wpa_supplicant`, `dnsmasq`, `ip` and `rfkill`, and
@@ -389,7 +391,7 @@ remain.
 | `build/apply_payload.py` | Copies the payload and appliance configuration into the extracted rootfs |
 | `build/image_tree.py` | Snapshots the rootfs tree and copies changes into the ext4 image |
 | `build/patch_boot.py` | Writes `wpa_supplicant.conf` to the FAT boot partition |
-| `build/make_imager_manifest.py` | Writes and checks the local Raspberry Pi Imager manifest |
+| `build/make_imager_manifest.py` | Writes and checks local or hosted Raspberry Pi Imager manifests |
 | `build/rpi400-btkbd-icon.png` | Icon for the Imager manifest |
 | `build/verify_image.py` | Checks the finished image |
 | `.github/workflows/rpi-bthub-latest.yml` | Builds and publishes the rolling `rpi-bthub-latest` release with the hosted Imager manifest |
