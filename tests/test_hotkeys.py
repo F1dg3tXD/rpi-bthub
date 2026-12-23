@@ -545,11 +545,16 @@ class PatchedBthidhubTests(unittest.TestCase):
         local_stub = types.ModuleType("local_controls")
         local_stub.KEY_FN = 464
         local_stub.handle_key = lambda *args: None
+        evdev_stub = types.ModuleType("evdev")
+        evdev_stub.ecodes = types.SimpleNamespace(
+            EV_KEY=1, KEY_FN=464, KEY_TAB=15)
+        evdev_stub.InputDevice = type("InputDevice", (), {})
         stubs = {
             "watchfiles": hid_stub,
             "bluetooth_devices": bt_stub,
             "compatibility_device": compat_stub,
             "local_controls": local_stub,
+            "evdev": evdev_stub,
         }
         module = load_module(
             "patched_hid_devices_test",
