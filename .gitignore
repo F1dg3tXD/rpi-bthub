@@ -1,7 +1,26 @@
-build/cache/
-build/work/
-build/out/
+# Ignore the build folder by default. Only the inputs needed by the image
+# build and the GitHub Actions workflow are tracked.
+build/**
+!build/apply_payload.py
+!build/apt-common.sh
+!build/apt-prepare.sh
+!build/build-image.sh
+!build/fetch_apt_packages.py
+!build/image_tree.py
+!build/install-bthidhub.sh
+!build/make_imager_manifest.py
+!build/patch_boot.py
+!build/rpi400-btkbd-icon.png
+!build/verify_image.py
+!build/patches/
+!build/patches/unlock-web.patch
+
+# Generated Python and local tool files.
 __pycache__/
 *.pyc
 .freebuff/
 .directory
+
+# Generated runtime files from manual/upstream setup.
+vendor/bthidhub/install/on_rpi/bluez/
+vendor/bthidhub/devices_config.json

@@ -33,7 +33,7 @@ Wi-Fi country) so no display is needed for setup. It installs a small
   Bookworm 32-bit Lite image; bthidhub's install script targets Bookworm).
 * **bthidhub** in `/home/pi/bthidhub`, installed with the same packages,
   Python requirements, BlueZ fork, configuration files and `remapper.service`
-  as `vendor/bthidhub/install/on_rpi/on_pi_setup.sh`.
+  as upstream's `on_pi_setup.sh`.
   Its web interface runs on **http://10.42.0.1:8080/** and has **no login**.
 * **Open Wi-Fi access point `pi400kb`**, configured in
   `/etc/wpa_supplicant/wpa_supplicant.conf` and in
@@ -368,8 +368,8 @@ The host tests (67 tests) cover:
 
 `build/verify_image.py` checks the completed image without mounting it: the
 boot-partition `wpa_supplicant.conf`, a clean root filesystem, every payload
-file and mode, the installed bthidhub tree (byte-identical to upstream except
-the unlocked `web.py`), the 32-bit ARM modified `bluetoothd` with bthidhub's
+file and mode, the installed bthidhub tree (matching the vendored runtime files
+except the unlocked `web.py`), the 32-bit ARM modified `bluetoothd` with bthidhub's
 plugins and relaxed service settings, Bluetooth configs, installed Python
 packages, Raspberry Pi Imager support files, firstboot cmdline hook and FAT
 initramfs `imager_fixup` hook, Wi-Fi service/units/masks, remapper launcher,
@@ -380,7 +380,7 @@ remain.
 
 | Path | Contents |
 | --- | --- |
-| `vendor/bthidhub/` | Upstream bthidhub at commit `1390d45b...` (MIT), including its `install/` scripts |
+| `vendor/bthidhub/` | Runtime files from upstream bthidhub at commit `1390d45b...` (MIT) and the install inputs used by the build |
 | `vendor/bthidhub/VENDOR.md` | Upstream source and the single web-auth change note |
 | `build/build-image.sh` | Image build entry point |
 | `build/apt-common.sh` | Shared apt package list and options for the build

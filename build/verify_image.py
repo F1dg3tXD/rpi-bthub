@@ -310,7 +310,7 @@ def main():
                 elif hashlib.sha256(debugfs_cat(rootfs, target)).hexdigest() \
                         != sha256_file(host):
                     changed.append(relative)
-        check("bthidhub tree matches upstream except web.py",
+        check("bthidhub tree matches vendored source except web.py",
               not missing and not changed,
               "missing %s changed %s" % (missing[:2], changed[:2]))
         check("bthidhub files owned by pi",

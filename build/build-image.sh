@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # Build the bthidhub SD card image on top of Raspberry Pi OS Lite (32-bit,
-# Bookworm), following the install instructions in vendor/bthidhub/README.md.
+# Bookworm), following the upstream bthidhub install instructions.
 #
 # Nothing here needs root or loop devices: the armhf root filesystem is
 # extracted with debugfs, bthidhub is installed inside it with proot +

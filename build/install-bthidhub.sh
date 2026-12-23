@@ -2,8 +2,8 @@
 # Install bthidhub into the emulated Raspberry Pi OS (32-bit) root filesystem.
 #
 # This script runs as fake root inside the armhf chroot (proot + qemu-arm).
-# It follows vendor/bthidhub/install/setup.sh and install/on_rpi/on_pi_setup.sh,
-# made non-interactive for an image build: no SSH, no reboot, no ACT LED poke.
+# It follows upstream bthidhub's setup.sh and on_pi_setup.sh, made
+# non-interactive for an image build: no SSH, no reboot, no ACT LED poke.
 set -euxo pipefail
 
 export DEBIAN_FRONTEND=noninteractive
