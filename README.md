@@ -14,7 +14,8 @@ this image is that the web interface is not locked (upstream's optional
 setup: the Pi publishes an **open** access point (`pi400kb`) and runs its own
 `wpa_supplicant` with `wpa_supplicant.conf`. That Wi-Fi is on **only while no
 Bluetooth host is connected** (so while the Pi is in pairing mode or has no
-connections), and it is off as soon as a host connects.
+connections), and it is off as soon as a host connects. The access point is
+open by default; an optional password can be set in `wpa_supplicant.conf`.
 
 Everything else is upstream bthidhub at commit
 `1390d45b0a89345b7603956e18ea7bd38d0c4e92`, plus its required modified BlueZ
@@ -23,9 +24,11 @@ The image also adds the Wi-Fi gate payload, skips the interactive on-device
 first-boot setup by masking `userconfig.service` and
 `systemd-firstboot.service`, masks `NetworkManager-wait-online.service` and the
 distribution `wpa_supplicant.service`, and supports configuration from
-**Raspberry Pi Imager** (user, SSH, host name, keyboard layout, timezone and
-Wi-Fi country) so no display is needed for setup. It installs a small
-`VENDOR.md` note next to bthidhub.
+**Raspberry Pi Imager** (user, host name, keyboard layout, timezone and Wi-Fi
+country) so no display is needed for setup. Imager's Wi-Fi network and SSH
+(Remote access) settings are ignored so they cannot replace the pairing
+access point or enable SSH. The image installs a small `VENDOR.md` note next
+to bthidhub.
 
 ## What is in the image
 
@@ -35,10 +38,11 @@ Wi-Fi country) so no display is needed for setup. It installs a small
   Python requirements, BlueZ fork, configuration files and `remapper.service`
   as upstream's `on_pi_setup.sh`.
   Its web interface runs on **http://10.42.0.1:8080/** and has **no login**.
-* **Open Wi-Fi access point `pi400kb`**, configured in
+* **Wi-Fi access point `pi400kb`** (open by default), configured in
   `/etc/wpa_supplicant/wpa_supplicant.conf` and in
-  `/boot/firmware/wpa_supplicant.conf` on the boot partition.
-  The network has no password.
+  `/boot/firmware/wpa_supplicant.conf` on the boot partition. Change `ssid`
+  and optionally uncomment `psk` for a password; see
+  [Editing the Wi-Fi configuration](#editing-the-wi-fi-configuration).
 * **`bthidhub-wifi.service`**, which keeps that Wi-Fi on only while no
   Bluetooth host is connected. It watches `org.bluez.InputHost1` (the
   interface bthidhub's BlueZ fork adds for a connected host) through the
@@ -63,16 +67,19 @@ Raspberry Pi OS's own firstboot helpers (the image keeps them installed):
 
 * user name and password (the default `pi` user is renamed and its home
   directory, including bthidhub, is moved to `/home/<name>`);
-* SSH enabled, with password or public-key (key-only) authentication;
 * host name;
 * timezone and keyboard layout (from Imager's **Localisation** step);
 * Wi-Fi country (from the capital city/country in **Localisation**).
 
-Leave the **Wi-Fi SSID and password empty** in Imager: this image always uses
-its own open `pi400kb` access point on `wlan0` instead of a client Wi-Fi
-connection. The Wi-Fi country from Imager is still used: Imager writes
-`cfg80211.ieee80211_regdom=XX` to the boot command line, and
-`wifi_config.py` puts that country into the effective
+Imager also offers **Wi-Fi** (SSID and password) and **Remote access** (SSH)
+settings. This image ignores both of them: it does not create a client
+NetworkManager Wi-Fi connection and does not enable SSH. `wlan0` stays the
+pairing access point, which is configured in
+`/boot/firmware/wpa_supplicant.conf` on the boot partition (see
+[Editing the Wi-Fi configuration](#editing-the-wi-fi-configuration)). SSH
+stays off unless you enable it on the device. The Wi-Fi country from Imager
+is kept: Imager writes `cfg80211.ieee80211_regdom=XX` to the boot command
+line, and `wifi_config.py` puts that country into the effective
 `/etc/wpa_supplicant/wpa_supplicant.conf` copy on boot (the boot-partition
 file itself is not changed).
 
@@ -182,8 +189,9 @@ available at the stable `rpi-bthub-latest` release URLs.
    Pi Imager (see above; use the companion manifest with Imager 2.x) or
    `dd`, and boot the Pi. First boot is non-interactive and reboots itself; no
    display or on-device setup is needed.
-2. With no Bluetooth host connected, the Pi publishes the open Wi-Fi network
-   **`pi400kb`**. Join it from a phone or laptop (no password).
+2. With no Bluetooth host connected, the Pi publishes the Wi-Fi network
+   **`pi400kb`** (open by default). Join it from a phone or laptop. If you set
+   a password in `/boot/firmware/wpa_supplicant.conf`, use that password.
 3. Open **http://10.42.0.1:8080/** in a browser. The bthidhub interface opens
    directly; there is no login page.
 4. Use the bthidhub interface as its README describes:
@@ -199,10 +207,10 @@ available at the stable `rpi-bthub-latest` release URLs.
 
 If you do not use Imager customisation, the default login is **`pi`** with
 password **`raspberry`** (the hash from upstream's `install/userconf`), and
-SSH is off. To enable SSH without Imager, create an empty file named `ssh` on
-the boot partition. If you set a user and enabled SSH in Imager, log in over
-SSH at `10.42.0.1` as that user while the `pi400kb` access point is up. The
-bthidhub web interface itself remains without login.
+SSH is off. Imager's SSH (Remote access) setting is ignored; to enable SSH,
+create an empty file named `ssh` on the boot partition. If you set a user in
+Imager, log in over SSH at `10.42.0.1` as that user while the `pi400kb`
+access point is up. The bthidhub web interface itself remains without login.
 
 ### Editing the Wi-Fi configuration
 
@@ -214,9 +222,11 @@ boot `bthidhub-wifi-config.service` runs
 file over the `/etc` copy, so the boot-partition file is the one that takes
 effect. If a Wi-Fi country was selected in Raspberry Pi Imager, that country
 replaces the `country=` line in the `/etc` copy; otherwise the `country=` line
-in the boot file is used.
+in the boot file is used. The same script removes any client Wi-Fi profile
+that Imager may have written (`preconfigured.nmconnection`).
 
-The shipped file creates the open access point:
+The shipped file creates the open access point, with an optional password
+line commented out:
 
 ```
 country=GB
@@ -227,26 +237,33 @@ network={
     ssid="pi400kb"
     mode=2
     key_mgmt=NONE
+    # psk="change-me-now"
     frequency=2412
 }
 ```
 
-* There is no `psk`, so the network is open. `mode=2` selects access point
-  mode and `key_mgmt=NONE` selects an open network. Keep both lines when
-  editing the file: a bare `network={ ssid="pi400kb" }` would put
-  `wpa_supplicant` in client (station) mode and would not create the access
-  point.
-* Change `ssid` to rename the network, `frequency` to pick another 2.4 GHz
-  channel (2412 = channel 1), and `country` to your region's two-letter code.
-  An access point can refuse to start on the world regulatory domain, so set
-  the country correctly.
+* `mode=2` selects access point mode. Keep it when editing the file: a bare
+  `network={ ssid="pi400kb" }` would put `wpa_supplicant` in client (station)
+  mode and would not create the access point.
+* Change `ssid` to rename the network and `frequency` to pick another 2.4 GHz
+  channel (2412 = channel 1).
+* The network is open while `key_mgmt=NONE` is set and `psk` is not set. To
+  use a password, uncomment the `psk` line and set a password of 8 to 63
+  characters. On boot `wifi_config.py` changes `key_mgmt` to `WPA-PSK` and
+  adds `proto=RSN` in the `/etc` copy, so the access point uses WPA2-PSK.
+* Change `country` to your region's two-letter code (or select a country in
+  Raspberry Pi Imager). An access point can refuse to start on the world
+  regulatory domain, so set the country correctly.
 * `dnsmasq` (started by the same service) hands out IP addresses in
   `10.42.0.10`-`10.42.0.100`. The Pi itself is always `10.42.0.1`.
 
 NetworkManager is configured to leave `wlan0` unmanaged
 (`/etc/NetworkManager/conf.d/99-bthidhub-wifi.conf`), and the distribution
 `wpa_supplicant.service` is masked; `bthidhub-wifi.service` runs its own
-`wpa_supplicant` instance on `wlan0`.
+`wpa_supplicant` instance on `wlan0`. The
+`/usr/lib/raspberrypi-sys-mods/imager_custom` shim keeps Imager's host name,
+user, keyboard, timezone and Wi-Fi country settings, but ignores Imager's
+client Wi-Fi and SSH settings.
 
 ### Checking it on the device
 
@@ -297,14 +314,15 @@ Set `IMAGE_NAME` to override the local output prefix, for example
    `./configure` options, installs `sdp_record.xml`, `input.conf`, `main.conf`
    and `remapper.service` (through `bthidhub-remapper`), enables the services
    and sets the host name to `bthidhub`.
-7. Applies the image payload (`image/root`): the open `wpa_supplicant.conf`,
-   `dnsmasq` config, `bthidhub-wifi.service`, `bthidhub-wifi-config.service`,
-   NetworkManager drop-in, `wifi_gate.py`, `wifi_config.py` and the
-   `bthidhub-remapper` launcher; masks the interactive first-boot units,
-   `NetworkManager-wait-online.service` and `wpa_supplicant.service`; sets the
-   `pi` password from upstream's `install/userconf`. `remapper.service` uses
-   the launcher so bthidhub still starts if Imager renames `pi` and moves
-   `/home/pi`.
+7. Applies the image payload (`image/root`): the default open
+   `wpa_supplicant.conf`, `dnsmasq` config, `bthidhub-wifi.service`,
+   `bthidhub-wifi-config.service`, NetworkManager drop-in, `wifi_gate.py`,
+   `wifi_config.py`, the `bthidhub-remapper` launcher and the Imager
+   customisation shim (`imager_custom`); masks the interactive first-boot
+   units, `NetworkManager-wait-online.service` and `wpa_supplicant.service`;
+   sets the `pi` password from upstream's `install/userconf`.
+   `remapper.service` uses the launcher so bthidhub still starts if Imager
+   renames `pi` and moves `/home/pi`.
 8. Copies only the new and changed files into the real ext4 image with
    `debugfs`, growing the root partition if necessary, and runs `e2fsck`.
 9. Writes `wpa_supplicant.conf` to the FAT boot partition, verifies the
@@ -346,19 +364,22 @@ Raspberry Pi OS expands the root filesystem to fill the card on first boot.
 make check
 ```
 
-The host tests (67 tests) cover:
+The host tests (78 tests) cover:
 
 * the Wi-Fi gate logic: `host_connected()` on BlueZ `InputHost1` data, the
   start/stop sequence of `wpa_supplicant`, `dnsmasq`, `ip` and `rfkill`, and
   failure recovery (`tests/test_wifi_gate.py`);
-* the shipped files and units: open `wpa_supplicant.conf`, DHCP range,
-  NetworkManager unmanaged device, service ordering, payload application in a
-  fake root (masks, enable links, `shadow`, hostname), the remapper launcher,
+* the shipped files and units: default open `wpa_supplicant.conf` with the
+  optional password example, DHCP range, NetworkManager unmanaged device,
+  service ordering, payload application in a fake root (masks, enable links,
+  `shadow`, hostname, Imager helper backup), the Imager customisation shim
+  ignoring client Wi-Fi and SSH while keeping country, the remapper launcher,
   and that the unlock patch changes only `PiAuthorizationPolicy`
   (`tests/test_payload.py`);
-* Raspberry Pi Imager support: Wi-Fi country parsing/override in
-  `wifi_config.py`, local and hosted manifest creation/checking, URL and date
-  validation, icon and release workflow checks (`tests/test_imager_support.py`);
+* Raspberry Pi Imager support: Wi-Fi country parsing/override and optional
+  password security in `wifi_config.py`, local and hosted manifest
+  creation/checking, URL and date validation, icon and release workflow checks
+  (`tests/test_imager_support.py`);
 * host-side apt package fetching: URI parsing, checksum checks and cached
   files (`tests/test_fetch_apt.py`);
 * the build helper's tree snapshot/diff logic (`tests/test_image_tree.py`);
@@ -396,9 +417,10 @@ remain.
 | `build/verify_image.py` | Checks the finished image |
 | `.github/workflows/rpi-bthub-latest.yml` | Builds and publishes the rolling `rpi-bthub-latest` release with the hosted Imager manifest |
 | `image/root/` | Files added to the root filesystem |
-| `image/root/etc/wpa_supplicant/wpa_supplicant.conf` | Open `pi400kb` access point configuration |
+| `image/root/etc/wpa_supplicant/wpa_supplicant.conf` | Default open `pi400kb` access point configuration (SSID and optional password editable) |
+| `image/root/usr/lib/raspberrypi-sys-mods/imager_custom` | Imager customisation shim: keeps local settings and country, ignores Imager network and SSH settings |
 | `image/root/usr/local/lib/bthidhub-wifi/wifi_gate.py` | Keeps Wi-Fi on only while no Bluetooth host is connected |
-| `image/root/usr/local/lib/bthidhub-wifi/wifi_config.py` | Copies the boot Wi-Fi config and applies the Imager Wi-Fi country |
+| `image/root/usr/local/lib/bthidhub-wifi/wifi_config.py` | Copies the boot Wi-Fi config, applies Imager Wi-Fi country and optional-password security |
 | `image/root/usr/local/bin/bthidhub-remapper` | Starts bthidhub from the renamed user's home directory |
 | `image/root/lib/systemd/system/remapper.service` | Adapted remapper unit using the launcher |
 | `image/root/etc/systemd/system/bthidhub-wifi*.service` | Wi-Fi gate and boot-partition config copy units |
@@ -421,19 +443,22 @@ remain.
   the emulated rootfs but fetched on the host with checksum checks, because
   apt's HTTP method can stall under `proot` + `qemu-arm` when a mirror closes
   the connection.
-* The pairing network is open and the web interface has no login, as intended:
-  it is only on while no Bluetooth host is connected. Anyone in range can use
-  the web interface during that time. Do not leave the image in pairing mode
-  in an untrusted place.
+* The pairing network is open by default and the web interface has no login,
+  as intended: it is only on while no Bluetooth host is connected. Anyone in
+  range can use the web interface during that time. Do not leave the image in
+  pairing mode in an untrusted place. Set a password in
+  `/boot/firmware/wpa_supplicant.conf` to secure the access point.
 * To reach the web interface again while a host is connected, disconnect the
   host; the access point returns when the host disconnects.
 * The image is 32-bit Bookworm because bthidhub's install script is written for
   Bookworm. The default `country=GB` and channel 1 are only defaults; change
   them in `wpa_supplicant.conf` if needed, or set the Wi-Fi country in
   Raspberry Pi Imager.
-* Raspberry Pi Imager's Wi-Fi SSID/password field does not configure a client
-  connection on this image: `wlan0` is reserved for the `pi400kb` access
-  point. Only the Imager Wi-Fi country is applied.
+* Raspberry Pi Imager's Wi-Fi SSID/password and SSH (Remote access) settings
+  are ignored on this image: `wlan0` is reserved for the pairing access point
+  and SSH stays off by default. Only the Imager Wi-Fi country is applied. Set
+  the access point SSID and optional password in
+  `/boot/firmware/wpa_supplicant.conf`.
 * The Imager customisation step relies on the Raspberry Pi OS firstboot files
   and the FAT initramfs `imager_fixup` hook that are already in the pinned
   base image; `build/verify_image.py` checks those files and the cmdline hook

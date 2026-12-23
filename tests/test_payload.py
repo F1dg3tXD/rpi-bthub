@@ -1,5 +1,6 @@
 import ast
 import os
+import shlex
 import shutil
 import stat
 import subprocess
@@ -13,6 +14,8 @@ VENDOR = os.path.join(ROOT, "vendor/bthidhub")
 PATCH = os.path.join(ROOT, "build/patches/unlock-web.patch")
 INSTALL_SCRIPT = os.path.join(ROOT, "build/install-bthidhub.sh")
 APPLY_SCRIPT = os.path.join(ROOT, "build/apply_payload.py")
+IMAGER_SHIM = os.path.join(PAYLOAD, "usr", "lib",
+                           "raspberrypi-sys-mods", "imager_custom")
 
 
 def payload_path(*parts):
@@ -23,12 +26,16 @@ class ConfigFilesTests(unittest.TestCase):
     def test_wpa_supplicant_is_open_access_point(self):
         path = payload_path("etc", "wpa_supplicant", "wpa_supplicant.conf")
         text = open(path, encoding="utf-8").read()
-        self.assertIn('ssid="pi400kb"', text)
-        self.assertIn("mode=2", text)
-        self.assertIn("key_mgmt=NONE", text)
-        self.assertNotIn("psk=", text)
+        lines = [line.strip() for line in text.splitlines()
+                 if line.strip() and not line.lstrip().startswith("#")]
+        self.assertIn('ssid="pi400kb"', lines)
+        self.assertIn("mode=2", lines)
+        self.assertIn("key_mgmt=NONE", lines)
+        self.assertFalse(any(line.startswith("psk=") for line in lines))
+        self.assertTrue(any(line.lstrip().startswith("# psk=")
+                            for line in text.splitlines()))
         self.assertIn("ctrl_interface=", text)
-        self.assertIn("country=", text)
+        self.assertTrue(any(line.startswith("country=") for line in lines))
 
     def test_dnsmasq_config_matches_access_point(self):
         path = payload_path("etc", "bthidhub-wifi", "dnsmasq.conf")
@@ -97,6 +104,53 @@ class ConfigFilesTests(unittest.TestCase):
             self.assertNotIn(name, names)
 
 
+class ImagerCustomShimTests(unittest.TestCase):
+    def test_shim_ignores_network_and_ssh_while_keeping_country(self):
+        with tempfile.TemporaryDirectory() as temp:
+            log = os.path.join(temp, "real.log")
+            real = os.path.join(temp, "imager_custom.orig")
+            with open(real, "w", encoding="utf-8") as handle:
+                handle.write("#!/bin/sh\n"
+                             "printf '%s\\n' \"$*\" >> "
+                             + shlex.quote(log) + "\n")
+            os.chmod(real, 0o755)
+            env = dict(os.environ)
+            env["BTHIDHUB_IMAGER_CUSTOM_REAL"] = real
+
+            def run(*args):
+                return subprocess.run([IMAGER_SHIM] + list(args), env=env,
+                                      capture_output=True, text=True)
+
+            self.assertEqual(run("enable_ssh", "-k", "KEY").returncode, 0)
+            self.assertEqual(run("import_ssh_id", "user").returncode, 0)
+            self.assertFalse(os.path.exists(log))
+
+            result = run("set_wlan", "-h", "-p", "MyAP", "secret", "DE")
+            self.assertEqual(result.returncode, 0, result.stderr)
+            self.assertEqual(open(log, encoding="utf-8").read(),
+                             "set_wlan_country DE\n")
+            result = run("set_wlan", "MyAP", "secret", "")
+            self.assertEqual(result.returncode, 0, result.stderr)
+            self.assertEqual(open(log, encoding="utf-8").read(),
+                             "set_wlan_country DE\n")
+            result = run("set_wlan", "", "", "NL")
+            self.assertEqual(result.returncode, 0, result.stderr)
+            self.assertEqual(open(log, encoding="utf-8").read(),
+                             "set_wlan_country DE\nset_wlan_country NL\n")
+            self.assertNotIn("preconfigured",
+                             open(log, encoding="utf-8").read())
+
+            self.assertEqual(run("set_hostname", "hub").returncode, 0)
+            self.assertIn("set_hostname hub",
+                          open(log, encoding="utf-8").read())
+
+    def test_shim_syntax_and_mode(self):
+        self.assertTrue(os.access(IMAGER_SHIM, os.X_OK))
+        result = subprocess.run(["sh", "-n", IMAGER_SHIM],
+                                capture_output=True, text=True)
+        self.assertEqual(result.returncode, 0, result.stderr)
+
+
 class WebUnlockPatchTests(unittest.TestCase):
     def test_patch_changes_only_web_authorisation(self):
         with tempfile.TemporaryDirectory() as temp:
@@ -148,6 +202,12 @@ class ApplyPayloadTests(unittest.TestCase):
             with open(os.path.join(root, "etc/shadow"), "w", encoding="utf-8") as f:
                 f.write("root:*:1:0:99999:7:::\npi:!:20000:0:99999:7:::\n")
             os.chmod(os.path.join(root, "etc/shadow"), 0o640)
+            imager_custom = os.path.join(
+                root, "usr/lib/raspberrypi-sys-mods/imager_custom")
+            os.makedirs(os.path.dirname(imager_custom))
+            with open(imager_custom, "w", encoding="utf-8") as f:
+                f.write("#!/bin/sh\necho original\n")
+            os.chmod(imager_custom, 0o755)
             with open(os.path.join(root, "etc/hostname"), "w", encoding="utf-8") as f:
                 f.write("raspberrypi\n")
             with open(os.path.join(root, "etc/hosts"), "w", encoding="utf-8") as f:
@@ -206,6 +266,12 @@ class ApplyPayloadTests(unittest.TestCase):
             self.assertIn("127.0.1.1\tbthidhub",
                           open(os.path.join(root, "etc/hosts"),
                                encoding="utf-8").read())
+            self.assertEqual(open(imager_custom + ".orig",
+                                  encoding="utf-8").read(),
+                             "#!/bin/sh\necho original\n")
+            self.assertTrue(os.access(imager_custom, os.X_OK))
+            self.assertIn("enable_ssh|import_ssh_id",
+                          open(imager_custom, encoding="utf-8").read())
 
 
 class BuildScriptTests(unittest.TestCase):

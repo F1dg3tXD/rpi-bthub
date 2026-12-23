@@ -41,6 +41,19 @@ network={
 }
 """
 
+SECURE_CONF = """country=GB
+ctrl_interface=DIR=/var/run/wpa_supplicant GROUP=netdev
+update_config=1
+
+network={
+    ssid="pi400kb"
+    mode=2
+    key_mgmt=NONE
+    psk="secret-pass"
+    frequency=2412
+}
+"""
+
 
 class WifiConfigTests(unittest.TestCase):
     def test_country_from_cmdline(self):
@@ -78,6 +91,68 @@ class WifiConfigTests(unittest.TestCase):
         result = WIFI_CONFIG.with_country(text, "DE")
         self.assertEqual(result.count("country="), 1)
         self.assertIn("country=DE\n", result)
+
+    def test_with_ap_security_keeps_open_network(self):
+        self.assertEqual(WIFI_CONFIG.with_ap_security(BOOT_CONF), BOOT_CONF)
+
+    def test_with_ap_security_sets_wpa2_when_psk_active(self):
+        result = WIFI_CONFIG.with_ap_security(SECURE_CONF)
+        self.assertIn("    key_mgmt=WPA-PSK\n", result)
+        self.assertNotIn("key_mgmt=NONE", result)
+        self.assertIn("    proto=RSN\n", result)
+        self.assertIn('    psk="secret-pass"\n', result)
+        self.assertEqual(result.count("proto=RSN"), 1)
+
+    def test_with_ap_security_ignores_commented_psk(self):
+        text = BOOT_CONF.replace(
+            "    key_mgmt=NONE\n",
+            "    key_mgmt=NONE\n    # psk=\"hidden\"\n")
+        self.assertEqual(WIFI_CONFIG.with_ap_security(text), text)
+
+    def test_with_ap_security_ignores_empty_psk(self):
+        text = SECURE_CONF.replace('psk="secret-pass"', 'psk=""')
+        result = WIFI_CONFIG.with_ap_security(text)
+        self.assertNotIn("psk=", result)
+        self.assertIn("key_mgmt=NONE", result)
+        self.assertNotIn("WPA-PSK", result)
+
+    def test_with_ap_security_keeps_existing_wpa2_settings(self):
+        text = SECURE_CONF.replace(
+            "    key_mgmt=NONE\n",
+            "    key_mgmt=WPA-PSK\n    proto=RSN\n")
+        self.assertEqual(WIFI_CONFIG.with_ap_security(text), text)
+
+    def test_apply_sets_wpa2_security_from_boot_psk(self):
+        with tempfile.TemporaryDirectory() as temp:
+            boot = os.path.join(temp, "boot.conf")
+            dest = os.path.join(temp, "wpa_supplicant.conf")
+            cmdline = os.path.join(temp, "cmdline")
+            with open(boot, "w", encoding="utf-8") as handle:
+                handle.write(SECURE_CONF)
+            with open(cmdline, "w", encoding="utf-8") as handle:
+                handle.write("cfg80211.ieee80211_regdom=de\n")
+            self.assertTrue(WIFI_CONFIG.apply(boot, dest, cmdline))
+            text = open(dest, encoding="utf-8").read()
+            self.assertIn("key_mgmt=WPA-PSK\n", text)
+            self.assertIn("proto=RSN\n", text)
+            self.assertIn('psk="secret-pass"\n', text)
+            self.assertIn("country=DE\n", text)
+            self.assertNotIn("key_mgmt=NONE", text)
+            self.assertEqual(stat.S_IMODE(os.stat(dest).st_mode), 0o600)
+            self.assertEqual(open(boot, encoding="utf-8").read(), SECURE_CONF)
+
+    def test_remove_imager_network_connection(self):
+        with tempfile.TemporaryDirectory() as temp:
+            path = os.path.join(temp, "preconfigured.nmconnection")
+            self.assertFalse(WIFI_CONFIG.remove_imager_network_connection(path))
+            with open(path, "w", encoding="utf-8") as handle:
+                handle.write("[connection]\n")
+            self.assertTrue(WIFI_CONFIG.remove_imager_network_connection(path))
+            self.assertFalse(os.path.exists(path))
+
+    def test_wpa_is_open_ap_check(self):
+        self.assertTrue(VERIFY.wpa_is_open_ap(BOOT_CONF))
+        self.assertFalse(VERIFY.wpa_is_open_ap(SECURE_CONF))
 
     def test_apply_copies_boot_file_and_uses_cmdline_country(self):
         with tempfile.TemporaryDirectory() as temp:
@@ -416,6 +491,20 @@ class ReleaseWorkflowTests(unittest.TestCase):
                 "/boot/firmware",
                 "imager_fixup",
                 "GitHub Actions"):
+            with self.subTest(text=text):
+                self.assertIn(text, readme)
+
+    def test_readme_documents_ignored_imager_network_ssh_and_ap_password(self):
+        with open(os.path.join(ROOT, "README.md"), encoding="utf-8") as handle:
+            readme = handle.read()
+        for text in (
+                "Imager's Wi-Fi network and SSH",
+                "ignores both of them",
+                "preconfigured.nmconnection",
+                'psk="change-me-now"',
+                "optional password",
+                "WPA2-PSK",
+                "proto=RSN"):
             with self.subTest(text=text):
                 self.assertIn(text, readme)
 

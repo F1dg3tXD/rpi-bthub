@@ -4,8 +4,8 @@
 Verifies the partition table, the boot-partition wpa_supplicant.conf, a clean
 root filesystem, the installed bthidhub tree (only web.py unlocked), the
 modified BlueZ daemon, all services, Wi-Fi gating configuration and account
-settings, Raspberry Pi Imager customisation support (including the FAT
-initramfs fixup), and that no old rpi400-btkbd files remain.
+settings, Raspberry Pi Imager customisation support (including the network/SSH
+shim and FAT initramfs fixup), and that no old rpi400-btkbd files remain.
 """
 
 import argparse
@@ -114,6 +114,15 @@ def sha256_file(path):
         return sha256_bytes(handle.read())
 
 
+def wpa_is_open_ap(text, ssid="pi400kb"):
+    """Return True for an open AP network block, ignoring comment lines."""
+    lines = [line.strip() for line in text.splitlines()
+             if line.strip() and not line.lstrip().startswith("#")]
+    return ('ssid="%s"' % ssid in lines and "mode=2" in lines
+            and "key_mgmt=NONE" in lines
+            and not any(line.startswith("psk=") for line in lines))
+
+
 def decompress_initramfs(data):
     """Decompress a Pi OS initramfs image, or return None on failure."""
     if data[:4] == b"\x28\xb5\x2f\xfd":
@@ -179,8 +188,7 @@ def main():
               "%d bytes" % (len(boot_wpa) if boot_wpa else 0))
         text = (boot_wpa or b"").decode("utf-8", "replace")
         check("wpa_supplicant.conf is the open pi400kb AP",
-              'ssid="pi400kb"' in text and "mode=2" in text
-              and "key_mgmt=NONE" in text and "psk=" not in text)
+              wpa_is_open_ap(text))
         check("boot partition has no ssh enable file",
               boot_file(args.image, boot["offset"], "ssh") is None)
         cmdline = (boot_file(args.image, boot["offset"], "cmdline.txt") or b"").decode(
@@ -228,13 +236,24 @@ def main():
             "/usr/bin/raspi-config",
             "/usr/bin/whiptail",
             "/usr/lib/python3/dist-packages/toml/__init__.py",
-            "/usr/sbin/sshd",
         )
         missing_imager = [p for p in imager_files
                           if not debugfs_exists(rootfs, p)]
         check("Raspberry Pi Imager customisation support present",
               not missing_imager, ", ".join(missing_imager)
-              or "firstrun helpers, init_config, imager_fixup, userconf, ssh")
+              or "firstrun helpers, init_config, imager_fixup, userconf")
+        shim = debugfs_cat(
+            rootfs,
+            "/usr/lib/raspberrypi-sys-mods/imager_custom").decode(
+                "utf-8", "replace")
+        check("Imager network and SSH customisation shim installed",
+              debugfs_mode(rootfs, "/usr/lib/raspberrypi-sys-mods/imager_custom")
+              == "0755"
+              and debugfs_exists(rootfs, "/usr/lib/raspberrypi-sys-mods/"
+                                         "imager_custom.orig")
+              and "set_wlan_country" in shim
+              and "enable_ssh|import_ssh_id" in shim
+              and "preconfigured.nmconnection" not in shim)
         tools = ("wpa_supplicant", "dnsmasq", "rfkill")
         missing_tools = [t for t in tools
                          if not debugfs_exists(rootfs, "/usr/sbin/" + t)]
@@ -394,11 +413,13 @@ def main():
                   "wpa_supplicant.conf" in wifi_config)
         wpa = "/etc/wpa_supplicant/wpa_supplicant.conf"
         check("wpa_supplicant.conf mode", debugfs_mode(rootfs, wpa) == "0600")
+        wpa_text = debugfs_cat(rootfs, wpa).decode("utf-8", "replace")
         check("wpa_supplicant.conf is the open pi400kb AP",
-              b'ssid="pi400kb"' in debugfs_cat(rootfs, wpa)
-              and b"mode=2" in debugfs_cat(rootfs, wpa)
-              and b"key_mgmt=NONE" in debugfs_cat(rootfs, wpa)
-              and b"psk=" not in debugfs_cat(rootfs, wpa))
+              wpa_is_open_ap(wpa_text))
+        check("no Imager client Wi-Fi connection profile",
+              not debugfs_exists(
+                  rootfs, "/etc/NetworkManager/system-connections/"
+                          "preconfigured.nmconnection"))
         for unit in ("bthidhub-wifi-config.service", "bthidhub-wifi.service"):
             link = "/etc/systemd/system/multi-user.target.wants/" + unit
             check("%s is enabled" % unit,

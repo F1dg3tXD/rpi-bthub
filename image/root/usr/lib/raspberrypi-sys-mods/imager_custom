@@ -1,0 +1,50 @@
+#!/bin/sh
+# Raspberry Pi Imager customisation shim for bthidhub.
+#
+# Keep the local settings this image wants from Imager: host name, user
+# account, keyboard, timezone and Wi-Fi country.  Ignore Imager's client
+# Wi-Fi network and SSH (Remote access) settings: wlan0 is the pairing access
+# point configured in /boot/firmware/wpa_supplicant.conf, and SSH stays off by
+# default.
+
+REAL="${BTHIDHUB_IMAGER_CUSTOM_REAL:-/usr/lib/raspberrypi-sys-mods/imager_custom.orig}"
+
+command="${1:-}"
+if [ "$#" -gt 0 ]; then
+    shift
+fi
+
+case "$command" in
+    set_hostname|set_wlan_country|set_keymap|set_timezone)
+        exec "$REAL" "$command" "$@"
+        ;;
+    set_wlan)
+        while [ "$#" -gt 0 ]; do
+            case "$1" in
+                -h|--hidden|-p|--plain) shift ;;
+                *) break ;;
+            esac
+        done
+        ssid="${1:-}"
+        country="${3:-}"
+        if [ -n "$country" ]; then
+            "$REAL" set_wlan_country "$country"
+        fi
+        if [ -n "$ssid" ]; then
+            echo "bthidhub: Imager Wi-Fi client settings ignored; configure the access point in /boot/firmware/wpa_supplicant.conf" >&2
+        fi
+        exit 0
+        ;;
+    enable_ssh|import_ssh_id)
+        echo "bthidhub: Imager SSH settings ignored; SSH stays off by default" >&2
+        exit 0
+        ;;
+    "")
+        echo "No command specified" >&2
+        exit 1
+        ;;
+    *)
+        echo "Unsupported command: $command" >&2
+        exit 1
+        ;;
+esac

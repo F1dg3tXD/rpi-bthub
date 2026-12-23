@@ -25,6 +25,15 @@ ENABLED_UNITS = (
     "bthidhub-wifi.service",
 )
 SYSTEM_DIR = "/etc/systemd/system"
+IMAGER_CUSTOM = "usr/lib/raspberrypi-sys-mods/imager_custom"
+
+
+def preserve_imager_custom(rootdir):
+    """Move the stock Imager helper aside for the payload shim."""
+    original = os.path.join(rootdir, IMAGER_CUSTOM)
+    backup = original + ".orig"
+    if os.path.isfile(original) and not os.path.lexists(backup):
+        os.rename(original, backup)
 
 
 def copy_payload(payload, rootdir):
@@ -143,6 +152,7 @@ def main():
     rootdir = os.path.abspath(args.rootdir)
     payload = os.path.abspath(args.payload)
 
+    preserve_imager_custom(rootdir)
     count = copy_payload(payload, rootdir)
     wpa_conf = os.path.join(rootdir, "etc/wpa_supplicant/wpa_supplicant.conf")
     os.chmod(wpa_conf, 0o600)

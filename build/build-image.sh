@@ -269,8 +269,10 @@ info:     Raspberry Pi OS Lite (32-bit, Bookworm) + bthidhub
 bthidhub: $BTHIDHUB_COMMIT
 bluez:    $BLUEZ_COMMIT (Dreamsorcerer/bluez fork)
 account:  pi / raspberry by default; set with Raspberry Pi Imager
-ssh:      off by default; enable with Raspberry Pi Imager
-wifi:     open access point "pi400kb", on only while no Bluetooth host is connected
+ssh:      off by default; Imager remote access setting ignored
+wifi:     access point from /boot/firmware/wpa_supplicant.conf, default open "pi400kb"
+ssid/pw:  edit /boot/firmware/wpa_supplicant.conf; uncomment psk for a password
+imager:   Imager Wi-Fi network and SSH settings ignored; Wi-Fi country kept
 country:  from Raspberry Pi Imager Localisation (default GB)
 web:      http://10.42.0.1:8080/ (no login)
 INFO

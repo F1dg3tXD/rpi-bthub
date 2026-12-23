@@ -103,8 +103,9 @@ IMAGER_DEVICES = (
 NAME = "bthidhub (Raspberry Pi OS Lite 32-bit)"
 DESCRIPTION = (
     "Raspberry Pi OS Lite (32-bit Bookworm) with bthidhub: turns a Raspberry "
-    "Pi 400 keyboard into a Bluetooth HID hub. The open pi400kb Wi-Fi access "
-    "point is on only while no Bluetooth host is connected."
+    "Pi 400 keyboard into a Bluetooth HID hub. The pairing Wi-Fi access "
+    "point (default open pi400kb; SSID and optional password configurable "
+    "on boot) is on only while no Bluetooth host is connected."
 )
 
 
