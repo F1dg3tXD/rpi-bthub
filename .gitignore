@@ -1,0 +1,7 @@
+build/cache/
+build/work/
+build/out/
+__pycache__/
+*.pyc
+.freebuff/
+.directory

@@ -1,0 +1,125 @@
+name: Build rpi-bthub-latest
+
+on:
+  push:
+    branches: [ main ]
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+concurrency:
+  group: rpi-bthub-latest
+  cancel-in-progress: false
+
+jobs:
+  build-and-release:
+    runs-on: ubuntu-latest
+    timeout-minutes: 90
+    env:
+      IMAGE_NAME: rpi-bthub-latest
+      RELEASE_TAG: rpi-bthub-latest
+      ICON_NAME: rpi400-btkbd-icon.png
+
+    steps:
+      - name: Check out repository
+        uses: actions/checkout@v7
+
+      - name: Install build dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends \
+            ca-certificates curl git make patch python3 \
+            qemu-user mtools e2fsprogs xz-utils zstd
+          command -v qemu-arm mcopy debugfs xz zstd git make python3
+
+      - name: Run host checks
+        run: make check
+
+      - name: Build image
+        run: bash build/build-image.sh
+
+      - name: Generate hosted Imager manifest
+        run: |
+          set -euo pipefail
+          OUT=build/out
+          RELEASE_BASE="https://github.com/${GITHUB_REPOSITORY}/releases/download/${RELEASE_TAG}"
+          test -s "$OUT/$IMAGE_NAME.img.xz"
+          test -s "$OUT/$ICON_NAME"
+          python3 build/make_imager_manifest.py \
+            --image "$OUT/$IMAGE_NAME.img.xz" \
+            --uncompressed build/work/final.img \
+            --image-url "$RELEASE_BASE/$IMAGE_NAME.img.xz" \
+            --icon-url "$RELEASE_BASE/$ICON_NAME" \
+            --release-date "$(date -u +%F)" \
+            --output "$OUT/$IMAGE_NAME.rpi-imager-manifest"
+          python3 build/make_imager_manifest.py \
+            --check "$OUT/$IMAGE_NAME.rpi-imager-manifest" \
+            --local-image "$OUT/$IMAGE_NAME.img.xz" \
+            --uncompressed build/work/final.img
+
+      - name: Prepare release notes
+        run: |
+          set -euo pipefail
+          OUT=build/out
+          RELEASE_BASE="https://github.com/${GITHUB_REPOSITORY}/releases/download/${RELEASE_TAG}"
+          cat > "$OUT/RELEASE-NOTES.md" <<EOF
+          Rolling latest build of bthidhub for Raspberry Pi OS Lite (32-bit Bookworm).
+
+          - Image: ${RELEASE_BASE}/${IMAGE_NAME}.img.xz
+          - Checksum: ${RELEASE_BASE}/${IMAGE_NAME}.img.xz.sha256
+          - Raspberry Pi Imager 2.x manifest: ${RELEASE_BASE}/${IMAGE_NAME}.rpi-imager-manifest
+
+          In Raspberry Pi Imager 2.x, open **App Options -> Content Repository -> Edit -> Use custom URL**, paste the manifest URL, and select **Apply & Restart**. Then choose **bthidhub (Raspberry Pi OS Lite 32-bit)** and a Raspberry Pi 4 (covers the Pi 400).
+
+          The manifest uses \`init_format: systemd\`, the format Raspberry Pi OS Bookworm uses. The base image's FAT initramfs \`imager_fixup\` hook rewrites Imager's \`/boot/firstrun.sh\` path for the Bookworm \`/boot/firmware\` boot mount. See the repository README for details.
+          EOF
+
+      - name: Publish rpi-bthub-latest release
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          GH_REPO: ${{ github.repository }}
+        run: |
+          set -euo pipefail
+          OUT=build/out
+          assets=(
+            "$OUT/$IMAGE_NAME.img.xz"
+            "$OUT/$IMAGE_NAME.img.xz.sha256"
+            "$OUT/$IMAGE_NAME.rpi-imager-manifest"
+            "$OUT/$ICON_NAME"
+            "$OUT/BUILD-INFO.txt"
+          )
+          for file in "${assets[@]}"; do
+            test -s "$file"
+          done
+          if gh release view "$RELEASE_TAG" >/dev/null 2>&1; then
+            gh release upload "$RELEASE_TAG" "${assets[@]}" --clobber
+            gh release edit "$RELEASE_TAG" \
+              --title "$RELEASE_TAG" \
+              --notes-file "$OUT/RELEASE-NOTES.md"
+          else
+            gh release create "$RELEASE_TAG" "${assets[@]}" \
+              --title "$RELEASE_TAG" \
+              --notes-file "$OUT/RELEASE-NOTES.md" \
+              --latest
+          fi
+
+      - name: Verify release assets
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          GH_REPO: ${{ github.repository }}
+        run: |
+          set -euo pipefail
+          gh release view "$RELEASE_TAG" --json url,assets \
+            --jq '.url, (.assets[] | "\(.name): \(.size) bytes")'
+
+      - name: Write workflow summary
+        run: |
+          set -euo pipefail
+          {
+            echo "## ${RELEASE_TAG}"
+            echo
+            echo "Manifest URL: https://github.com/${GITHUB_REPOSITORY}/releases/download/${RELEASE_TAG}/${IMAGE_NAME}.rpi-imager-manifest"
+            echo
+            echo "Image URL: https://github.com/${GITHUB_REPOSITORY}/releases/download/${RELEASE_TAG}/${IMAGE_NAME}.img.xz"
+          } >> "$GITHUB_STEP_SUMMARY"

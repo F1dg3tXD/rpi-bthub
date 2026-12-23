@@ -1,0 +1,29 @@
+--- a/web.py
++++ b/web.py
+@@ -19,20 +19,15 @@
+ PI_USER = 'pi'
+ 
+ class PiAuthorizationPolicy(AbstractAuthorizationPolicy):
++    # The pairing web interface is not locked: the open Wi-Fi network is
++    # only on while no Bluetooth host is connected.
+     async def authorized_userid(self, identity):
+-        """Retrieve authorized user id.
+-        Return the user_id of the user identified by the identity
+-        or 'None' if no user exists related to the identity.
+-        """
+-        if identity == PI_USER:
+-            return identity
++        """Every request is the 'pi' user; the web interface is not locked."""
++        return PI_USER
+ 
+     async def permits(self, identity, permission, context=None):
+-        """Check user permissions.
+-        Return True if the identity is allowed the permission
+-        in the current context, else return False.
+-        """
+-        return identity == PI_USER
++        """Allow every permission; the web interface is not locked."""
++        return True
+ 
+ class Web:
+     def __init__(self, loop: asyncio.AbstractEventLoop, adapter, bluetooth_devices: BluetoothDeviceRegistry, hid_devices: HIDDeviceRegistry):

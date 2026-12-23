@@ -1,0 +1,12 @@
+[Unit]
+Description=Install wpa_supplicant.conf from the boot partition and apply Imager country
+Before=bthidhub-wifi.service
+After=local-fs.target
+ConditionPathExists=/boot/firmware/wpa_supplicant.conf
+
+[Service]
+Type=oneshot
+ExecStart=/usr/bin/python3 /usr/local/lib/bthidhub-wifi/wifi_config.py
+
+[Install]
+WantedBy=multi-user.target

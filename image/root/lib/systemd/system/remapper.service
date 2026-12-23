@@ -1,0 +1,14 @@
+[Unit]
+Description=Remapper
+After=multi-user.target
+
+[Service]
+Type=simple
+ExecStart=/usr/local/bin/bthidhub-remapper
+ExecStartPost=/usr/bin/bash -c 'echo none > /sys/class/leds/ACT/trigger'
+ExecStopPost=/usr/bin/bash -c 'echo heartbeat > /sys/class/leds/ACT/trigger'
+WorkingDirectory=/
+Restart=on-abort
+
+[Install]
+WantedBy=multi-user.target

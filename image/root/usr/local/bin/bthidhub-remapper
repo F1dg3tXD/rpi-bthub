@@ -1,0 +1,13 @@
+#!/bin/sh
+# Start bthidhub from the home directory of the first user (UID 1000).
+# Raspberry Pi Imager can rename the default "pi" user and move its home
+# directory to /home/<new-name>, so do not hard-code /home/pi here.
+set -eu
+
+HOMEDIR="$(getent passwd 1000 | cut -d: -f6 || true)"
+if [ -z "$HOMEDIR" ] || [ ! -f "$HOMEDIR/bthidhub/remapper.py" ]; then
+    HOMEDIR=/home/pi
+fi
+
+cd "$HOMEDIR/bthidhub"
+exec /usr/bin/python3 remapper.py

@@ -1,0 +1,10 @@
+aiohttp!=3.7.*
+aiohttp-security
+aiohttp-session
+dasbus
+evdev>=1.9.3
+hid-tools>=0.12
+mypy==2.3.0
+PyGObject==3.50
+pyudev
+watchfiles

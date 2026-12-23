@@ -1,0 +1,12 @@
+[Unit]
+Description=bthidhub pairing Wi-Fi access point (only while no Bluetooth host is connected)
+After=local-fs.target bluetooth.service
+
+[Service]
+Type=simple
+ExecStart=/usr/bin/python3 /usr/local/lib/bthidhub-wifi/wifi_gate.py
+Restart=always
+RestartSec=2
+
+[Install]
+WantedBy=multi-user.target
